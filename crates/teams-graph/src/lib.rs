@@ -9,6 +9,7 @@ pub mod dang_nhap;
 pub mod delta;
 pub mod don;
 pub mod edit_order;
+pub mod ghi;
 pub mod graph_client;
 pub mod loc;
 pub mod models;

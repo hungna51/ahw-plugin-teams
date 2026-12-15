@@ -1,6 +1,8 @@
 //! Shared rig for the I- tests: a temp data folder, a file token store and a fake Microsoft server.
 #![allow(dead_code)]
 
+pub mod hanh_dong;
+
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -110,7 +112,7 @@ pub struct Route {
     pub headers: String,
     /// Answers one request only, then the next matching route takes over.
     pub once: bool,
-    /// When set, the request line must also contain this text.
+    /// When set, the request (line, headers or body) must also contain this text.
     pub chua: Option<String>,
 }
 
@@ -163,12 +165,10 @@ impl FakeServer {
                 let Ok(mut s) = s else { continue };
                 let yc = read_request(&mut s);
                 let dong_dau = yc.lines().next().unwrap_or("").to_string();
-                ghi.lock().unwrap().push(yc);
+                ghi.lock().unwrap().push(yc.clone());
                 let (status, headers, body) = match routes.iter().position(|r| {
                     dong_dau.starts_with(r.khop)
-                        && r.chua
-                            .as_ref()
-                            .is_none_or(|c| dong_dau.contains(c.as_str()))
+                        && r.chua.as_ref().is_none_or(|c| yc.contains(c.as_str()))
                 }) {
                     Some(i) if routes[i].once => {
                         let r = routes.remove(i);

@@ -28,8 +28,8 @@ fn every_block_and_tool_command_is_known_to_the_executable() {
     let (khoi, cong_cu) = (commands("block"), commands("tool"));
     assert_eq!(
         (khoi.len(), cong_cu.len()),
-        (5, 5),
-        "the five read actions, as blocks and as tools"
+        (8, 8),
+        "the eight actions, as blocks and as tools"
     );
     for c in khoi.iter().chain(&cong_cu) {
         assert_eq!(c[0], "teams-plugin.exe");
@@ -44,19 +44,5 @@ fn every_block_and_tool_command_is_known_to_the_executable() {
         let loi = String::from_utf8_lossy(&out.stderr).to_string()
             + &String::from_utf8_lossy(&out.stdout);
         assert!(loi.contains("Chưa khai nguồn nào"), "{c:?}: {loi}");
-    }
-}
-
-#[test]
-fn write_tools_are_absent_until_they_exist() {
-    let toml: toml::Table = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../plugin/plugin.toml"
-    ))
-    .unwrap()
-    .parse()
-    .unwrap();
-    for t in toml["tool"].as_array().unwrap() {
-        assert_eq!(t["level"].as_str(), Some("read"), "{}", t["name"]);
     }
 }
