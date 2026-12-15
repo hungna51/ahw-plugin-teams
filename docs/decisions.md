@@ -34,3 +34,16 @@ Quyết định 8 bị thay bởi 19 đến 23. Quyết định 4 và 5 được
 25. **Tài khoản AI.** Là một tài khoản Microsoft 365 thật, đã có giấy phép Teams và đã ở trong kênh đơn.
 26. **Nguồn người.** Người phụ trách và người được tag lấy từ thành viên kênh đơn.
 27. **Tên.** Repo `ahw-plugin-teams`, công khai. `id` của plugin là `teams`.
+
+## Plan 2026-12-15
+
+Quyết định 20 bị thay bởi 28. Quyết định 18 được sửa bởi 30.
+
+28. **Nhận đơn mới.** Chỉ hỏi thay đổi mỗi 30 giây bằng delta của Lists. Bỏ tín hiệu đẩy và máy chủ trung gian. Lý do: Microsoft ghi tín hiệu đẩy cho Lists trễ trung bình dưới 1 phút, tối đa 6 giờ, và sau tín hiệu vẫn phải gọi delta.
+29. **Nguồn người.** Giữ quyết định 26 (thành viên kênh). Chấp nhận xin quản trị viên cấp quyền mới `ChannelMember.Read.All`.
+30. **Kho hoàn thành.** Là các thư mục đơn hoàn thành trên máy hoặc ổ mạng, không phải đơn đã xong trên Lists.
+31. **Nhiều danh sách đơn.** Plugin khai được nhiều nguồn, mỗi nguồn một tên. Không giới hạn số lượng.
+32. **Thư viện.** Giữ `reqwest` và `tokio` của mã chép sang. Đăng nhập PKCE tự viết. Token trong `keyring`.
+33. **Dữ liệu plugin.** Đặt ở `%LOCALAPPDATA%\ahw-plugin-teams\`, ngoài thư mục plugin, để cài lại không mất.
+34. **Công cụ ghi.** Bắt buộc truyền nhãn tài khoản. Sửa quyết định 10 cho riêng công cụ ghi.
+35. **Gỡ plugin.** Không tự xóa token. Có nút "Đăng xuất tất cả".
