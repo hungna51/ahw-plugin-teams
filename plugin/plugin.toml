@@ -20,3 +20,72 @@ key = "cong_ty"
 label = "Tên công ty"
 kind = "text"
 description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
+
+# Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
+# Khối nhận tham số ở cổng `in` (JSON); tham số cố định đặt trong `env.AHW_TEAMS_THAM_SO` của khối.
+# Tham số chung: `nguon` (tên nguồn; bỏ được khi chỉ có một nguồn), `tai_khoan` (nhãn; bỏ thì dùng tài khoản mặc định).
+
+[[block]]
+kind = "teams_liet_ke_don"
+command = ["teams-plugin.exe", "block", "liet-ke-don"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+
+[[block]]
+kind = "teams_doc_don"
+command = ["teams-plugin.exe", "block", "doc-don"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+
+[[block]]
+kind = "teams_liet_ke_tep"
+command = ["teams-plugin.exe", "block", "liet-ke-tep"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+
+[[block]]
+kind = "teams_tai_tep"
+command = ["teams-plugin.exe", "block", "tai-tep"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }, { name = "tep", type = "file" }]
+
+[[block]]
+kind = "teams_doc_chuoi"
+command = ["teams-plugin.exe", "block", "doc-chuoi"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+
+[[tool]]
+name = "teams_liet_ke_don"
+description = "Liệt kê đơn của một nguồn trên Microsoft Lists, lọc theo trạng thái, người làm, người check, độ khó. Trả tối đa 100 đơn kèm cờ con_nua."
+level = "read"
+command = ["teams-plugin.exe", "tool", "liet-ke-don"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, toi_da = { type = "integer", description = "Số đơn tối đa" }, loc = { type = "object", description = "Mỗi vai một danh sách giá trị chấp nhận", properties = { trang_thai = { type = "array", items = { type = "string" } }, nguoi_lam = { type = "array", items = { type = "string" } }, nguoi_check = { type = "array", items = { type = "string" } }, do_kho = { type = "array", items = { type = "string" } } } } } }
+
+[[tool]]
+name = "teams_doc_don"
+description = "Đọc một đơn: các vai cột và mọi cột của đơn."
+level = "read"
+command = ["teams-plugin.exe", "tool", "doc-don"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, don = { type = "string", description = "Id của đơn" } }, required = ["don"] }
+
+[[tool]]
+name = "teams_liet_ke_tep"
+description = "Liệt kê tệp đính kèm của một đơn: tên, kích thước, ngày."
+level = "read"
+command = ["teams-plugin.exe", "tool", "liet-ke-tep"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, don = { type = "string", description = "Id của đơn" } }, required = ["don"] }
+
+[[tool]]
+name = "teams_tai_tep"
+description = "Tải tệp đính kèm của một đơn về máy và trả đường dẫn. Bỏ `ten` thì tải mọi tệp."
+level = "read"
+command = ["teams-plugin.exe", "tool", "tai-tep"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, don = { type = "string", description = "Id của đơn" }, ten = { type = "string", description = "Tên tệp" } }, required = ["don"] }
+
+[[tool]]
+name = "teams_doc_chuoi"
+description = "Đọc chuỗi tin nhắn Teams của một đơn, tin cũ trước: người gửi, giờ, nội dung, ảnh, tệp kèm."
+level = "read"
+command = ["teams-plugin.exe", "tool", "doc-chuoi"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, don = { type = "string", description = "Id của đơn" } }, required = ["don"] }

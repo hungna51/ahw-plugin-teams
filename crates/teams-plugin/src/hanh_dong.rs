@@ -1,0 +1,285 @@
+//! Actions, each usable as an AHW block and as an AHW tool with the same arguments and answer.
+//!
+//! Block: stdin `{"job", "inputs": {"in": args}}`, stdout `{"outputs": {"out": answer}}`, error on stderr.
+//! Tool: stdin `args`, stdout `{"result": answer}` or `{"error": text}`.
+//! A block may also take fixed arguments from `AHW_TEAMS_THAM_SO` (a JSON object set in the
+//! block's `env` config); the `in` port overrides them.
+
+use serde_json::{Map, Value, json};
+use std::io::Read;
+use std::path::Path;
+use std::process::ExitCode;
+use teams_graph::cau_hinh::CauHinh;
+use teams_graph::graph_client::GraphClient;
+use teams_graph::loc::BoLoc;
+use teams_graph::models::{DonTeams, TinNhan};
+use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, kho_token, thu_muc_du_lieu};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Che {
+    Khoi,
+    CongCu,
+}
+
+/// Orders returned by `liet-ke-don` when the caller sets no limit (spec: 100).
+const TOI_DA: usize = 100;
+
+pub fn chay(che: Che, ten: &str) -> ExitCode {
+    let kq = doc_tham_so(che).and_then(|ts| thuc_hien(che, ten, &ts));
+    match (kq, che) {
+        (Ok(mut ra), Che::Khoi) => {
+            // `tai-tep` also fills the block's file port with the folder it wrote.
+            let mut outputs = Map::new();
+            if let Some(thu_muc) = ra.as_object_mut().and_then(|o| o.remove("_cong_tep")) {
+                outputs.insert("tep".into(), thu_muc);
+            }
+            outputs.insert("out".into(), ra);
+            println!("{}", json!({ "outputs": outputs }));
+            ExitCode::SUCCESS
+        }
+        (Ok(mut ra), Che::CongCu) => {
+            if let Some(o) = ra.as_object_mut() {
+                o.remove("_cong_tep");
+            }
+            println!("{}", json!({ "result": ra }));
+            ExitCode::SUCCESS
+        }
+        (Err(loi), Che::Khoi) => {
+            eprintln!("{loi}");
+            ExitCode::from(1)
+        }
+        (Err(loi), Che::CongCu) => {
+            println!("{}", json!({ "error": loi }));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn doc_tham_so(che: Che) -> Result<Map<String, Value>, String> {
+    let mut vao = String::new();
+    std::io::stdin()
+        .read_to_string(&mut vao)
+        .map_err(|e| e.to_string())?;
+    let vao: Value = if vao.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&vao).map_err(|e| format!("stdin không phải JSON: {e}"))?
+    };
+    let doi_tuong = |v: &Value, ten: &str| match v {
+        Value::Object(o) => Ok(o.clone()),
+        Value::Null => Ok(Map::new()),
+        _ => Err(format!("{ten} phải là một đối tượng JSON")),
+    };
+    if che == Che::CongCu {
+        return doi_tuong(&vao, "Tham số công cụ");
+    }
+    let mut ts = match std::env::var("AHW_TEAMS_THAM_SO") {
+        Ok(s) if !s.trim().is_empty() => doi_tuong(
+            &serde_json::from_str(&s)
+                .map_err(|e| format!("AHW_TEAMS_THAM_SO không phải JSON: {e}"))?,
+            "AHW_TEAMS_THAM_SO",
+        )?,
+        _ => Map::new(),
+    };
+    ts.extend(doi_tuong(&vao["inputs"]["in"], "Cổng `in`")?);
+    Ok(ts)
+}
+
+fn chu<'a>(ts: &'a Map<String, Value>, ten: &str) -> Option<&'a str> {
+    ts.get(ten)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// A required text argument; an order id may also come as a number.
+fn can(ts: &Map<String, Value>, ten: &str) -> Result<String, String> {
+    match ts.get(ten) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
+        Some(Value::Number(n)) => Ok(n.to_string()),
+        _ => Err(format!("Thiếu tham số `{ten}`")),
+    }
+}
+
+fn chon_nguon<'a>(so: &'a SoNguon, ts: &Map<String, Value>) -> Result<&'a Nguon, String> {
+    match (chu(ts, "nguon"), so.nguon.as_slice()) {
+        (Some(ten), _) => so.tim(ten),
+        (None, [mot]) => Ok(mot),
+        (None, []) => Err("Chưa khai nguồn nào. Thêm trong tab Thiết lập.".into()),
+        (None, _) => Err("Thiếu tham số `nguon`: có nhiều hơn một nguồn".into()),
+    }
+}
+
+/// The account named in the arguments, else the default for a block or for a tool (spec WF1, WF2).
+fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<TaiKhoan, String> {
+    let (mac_dinh, cho) = match che {
+        Che::Khoi => (&so.mac_dinh_workflow, "workflow"),
+        Che::CongCu => (&so.mac_dinh_ai, "AI"),
+    };
+    let nhan = chu(ts, "tai_khoan")
+        .or(mac_dinh.as_deref())
+        .ok_or_else(|| format!("Chưa chọn tài khoản mặc định cho {cho}. Chọn trong tab Tài khoản, hoặc truyền `tai_khoan`."))?;
+    so.tim(nhan).cloned()
+}
+
+fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
+    const CO: [&str; 5] = [
+        "liet-ke-don",
+        "doc-don",
+        "liet-ke-tep",
+        "tai-tep",
+        "doc-chuoi",
+    ];
+    if !CO.contains(&ten) {
+        return Err(format!(
+            "Không có hành động `{ten}`. Hành động hiện có: {}",
+            CO.join(", ")
+        ));
+    }
+    // Everything that needs no network is checked first, so a wrong name sends nothing.
+    let thu_muc = thu_muc_du_lieu()?;
+    let so_nguon = SoNguon::doc(&thu_muc)?;
+    let nguon = chon_nguon(&so_nguon, ts)?;
+    let tai_khoan = chon_tai_khoan(&SoTaiKhoan::doc(&thu_muc)?, ts, che)?;
+    let loc: BoLoc = match ts.get("loc") {
+        Some(v) if !v.is_null() => {
+            serde_json::from_value(v.clone()).map_err(|e| format!("`loc` không hợp lệ: {e}"))?
+        }
+        _ => BoLoc::default(),
+    };
+    nguon.kiem_bo_loc(&loc)?;
+    let don = if ten == "liet-ke-don" {
+        String::new()
+    } else {
+        can(ts, "don")?
+    };
+
+    let gc =
+        GraphClient::new(CauHinh::tu_moi_truong()?, kho_token(), tai_khoan).map_err(|e| e.msg())?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        match ten {
+            "liet-ke-don" => {
+                let toi_da = ts
+                    .get("toi_da")
+                    .and_then(Value::as_u64)
+                    .map_or(TOI_DA, |n| n as usize);
+                let khop: Vec<DonTeams> = gc
+                    .tai_danh_sach(nguon)
+                    .await?
+                    .don
+                    .into_iter()
+                    .filter(|d| loc.khop(d))
+                    .collect();
+                let con_nua = khop.len() > toi_da;
+                let don: Vec<Value> = khop
+                    .iter()
+                    .take(toi_da)
+                    .map(|d| don_json(nguon, d, false))
+                    .collect();
+                Ok(json!({ "don": don, "con_nua": con_nua }))
+            }
+            "doc-don" => Ok(don_json(nguon, &gc.tai_mot_don(nguon, &don).await?.1, true)),
+            "liet-ke-tep" => {
+                let mut tep = Vec::new();
+                for t in gc.tep_cua_don(nguon, &don).await? {
+                    let (kich_thuoc, ngay) = gc.thong_tin_tep(nguon, &t).await?;
+                    tep.push(json!({ "ten": t.ten, "kich_thuoc": kich_thuoc, "ngay": ngay }));
+                }
+                Ok(json!({ "tep": tep }))
+            }
+            "tai-tep" => {
+                let co = gc.tep_cua_don(nguon, &don).await?;
+                let chon: Vec<_> = match chu(ts, "ten") {
+                    None => co.iter().collect(),
+                    Some(ten_tep) => {
+                        let ten_co: Vec<&str> = co.iter().map(|t| t.ten.as_str()).collect();
+                        let t = co.iter().find(|t| t.ten == ten_tep).ok_or_else(|| {
+                            format!(
+                                "Đơn không có tệp `{ten_tep}`. Tệp hiện có: {}",
+                                ten_co.join(", ")
+                            )
+                        })?;
+                        vec![t]
+                    }
+                };
+                // A block writes into its job workspace; a tool has none, so it uses the plugin data folder.
+                let (goc, hien) = match che {
+                    Che::Khoi => (Path::new("tep").to_path_buf(), "tep".to_string()),
+                    Che::CongCu => {
+                        let d = thu_muc.join("tai").join(&nguon.ten).join(&don);
+                        (d.clone(), d.to_string_lossy().replace('\\', "/"))
+                    }
+                };
+                std::fs::create_dir_all(&goc).map_err(|e| e.to_string())?;
+                let mut da_luu = Vec::new();
+                for t in chon {
+                    // Only the file name: a name from the server must not leave the folder.
+                    let ten_tep = Path::new(&t.ten)
+                        .file_name()
+                        .ok_or_else(|| format!("Tên tệp không hợp lệ: {}", t.ten))?;
+                    std::fs::write(goc.join(ten_tep), gc.tai_tep(nguon, t).await?)
+                        .map_err(|e| e.to_string())?;
+                    da_luu.push(format!("{hien}/{}", ten_tep.to_string_lossy()));
+                }
+                Ok(json!({ "tep": da_luu, "_cong_tep": "tep" }))
+            }
+            _ => {
+                let d = gc.tai_mot_don(nguon, &don).await?.1;
+                let tin: Vec<Value> = gc
+                    .tai_chuoi(nguon, &d)
+                    .await?
+                    .iter()
+                    .map(tin_json)
+                    .collect();
+                Ok(json!({ "tin": tin }))
+            }
+        }
+    })
+    .map_err(|e: teams_graph::models::LoiTeams| e.msg())
+}
+
+/// An order as the answer shows it. `day_du` adds every column by its display name.
+fn don_json(nguon: &Nguon, d: &DonTeams, day_du: bool) -> Value {
+    let mut v = json!({
+        "nguon": nguon.ten,
+        "id": d.id,
+        "ma": d.title,
+        "trang_thai": d.trang_thai,
+        "han": d.han.map(|h| h.to_rfc3339()),
+        "nguoi_lam": d.trien_khai,
+        "nguoi_check": d.check,
+        "do_kho": d.do_kho,
+        "co_tep": d.co_tep,
+        "url": d.web_url,
+    });
+    if day_du {
+        v["cot"] = Value::Object(
+            d.tat_ca
+                .iter()
+                .map(|(k, gt)| (k.clone(), json!(gt)))
+                .collect(),
+        );
+    }
+    v
+}
+
+fn tin_json(t: &TinNhan) -> Value {
+    let tep: Vec<Value> = t
+        .tep
+        .iter()
+        .map(|x| json!({ "ten": x.ten, "url": x.duong_dan }))
+        .collect();
+    json!({
+        "id": t.id,
+        "nguoi": t.nguoi,
+        "luc": t.luc.map(|l| l.format("%Y-%m-%dT%H:%M:%S").to_string()),
+        "noi_dung": t.chu,
+        "anh": t.anh,
+        "tep": tep,
+        "the": t.the,
+    })
+}
