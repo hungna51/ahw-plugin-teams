@@ -1,6 +1,6 @@
 //! Signed-in accounts: labels in `accounts.json`, refresh tokens in a token store.
 
-use crate::parse_graph::{doc_loi_graph, doc_token};
+use crate::parse_graph::{doc_loi_graph, doc_scope_token, doc_token};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -261,6 +261,16 @@ pub struct UngDung<'a> {
     pub client_id: &'a str,
 }
 
+/// What a refresh gives back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenMoi {
+    pub access: String,
+    /// Seconds until the access token expires.
+    pub het_sau: u64,
+    /// Scopes Microsoft actually granted.
+    pub scope: String,
+}
+
 /// Trades the stored refresh token for an access token and stores the new refresh token.
 /// Microsoft keeps the old refresh token valid, so processes racing here do not break each other.
 pub async fn doi_token(
@@ -269,7 +279,7 @@ pub async fn doi_token(
     scope: &str,
     kho: &dyn TokenStore,
     id: &str,
-) -> Result<String, LoiToken> {
+) -> Result<TokenMoi, LoiToken> {
     let refresh = kho
         .doc(id)
         .map_err(LoiToken::Khac)?
@@ -299,7 +309,7 @@ pub async fn doi_token(
             _ => LoiToken::Khac(doc_loi_graph(&than, ma.as_str())),
         });
     }
-    let (access, moi, _) = doc_token(&than);
+    let (access, moi, het_sau) = doc_token(&than);
     if access.is_empty() {
         return Err(LoiToken::Khac(
             "token endpoint returned no access token".into(),
@@ -308,5 +318,9 @@ pub async fn doi_token(
     if !moi.is_empty() {
         kho.ghi(id, &moi).map_err(LoiToken::Khac)?;
     }
-    Ok(access)
+    Ok(TokenMoi {
+        access,
+        het_sau,
+        scope: doc_scope_token(&than),
+    })
 }

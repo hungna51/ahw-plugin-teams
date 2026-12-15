@@ -5,21 +5,30 @@ use std::fmt;
 
 #[derive(Debug, Clone)]
 pub enum LoiTeams {
+    /// The order was changed by someone else since it was read (HTTP 412).
     DonDaDoi(String),
+    /// The account with this label has no usable refresh token.
+    CanDangNhapLai(String),
+    /// Microsoft is throttling: wait this many seconds.
+    QuaTai(u64),
     ThongThuong(String),
 }
 
 impl LoiTeams {
-    pub fn msg(&self) -> &str {
+    pub fn msg(&self) -> String {
         match self {
-            LoiTeams::DonDaDoi(s) | LoiTeams::ThongThuong(s) => s,
+            LoiTeams::DonDaDoi(s) | LoiTeams::ThongThuong(s) => s.clone(),
+            LoiTeams::CanDangNhapLai(nhan) => format!("Tài khoản `{nhan}` cần đăng nhập lại"),
+            LoiTeams::QuaTai(giay) => {
+                format!("Microsoft đang giới hạn tần suất, thử lại sau {giay} giây")
+            }
         }
     }
 }
 
 impl fmt::Display for LoiTeams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.msg())
+        f.write_str(&self.msg())
     }
 }
 
