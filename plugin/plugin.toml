@@ -1,0 +1,4 @@
+[plugin]
+title = "Teams"
+version = "0.1.0"
+description = "Đơn trên Microsoft Lists, tin nhắn Teams, tệp đính kèm."
