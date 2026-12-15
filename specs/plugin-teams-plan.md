@@ -1,6 +1,6 @@
 # Plan: Plugin Teams cho AHW
 
-Trạng thái: **bước 3 Plan, chờ tech lead duyệt**. Spec: [plugin-teams.md](plugin-teams.md).
+Trạng thái: **đã duyệt ở bước 3; mục 15 thêm ở bước 4, chờ duyệt**. Spec: [plugin-teams.md](plugin-teams.md).
 
 Nguồn sự thật của plan này: mã `ohta-teams-core` (đọc 2026-12-15), mã ahworkflow nhánh `staging` tại `9d2dba8`, tài liệu Microsoft Graph trên learn.microsoft.com (đọc 2026-12-15). Chưa chạy thử gì.
 
@@ -185,3 +185,36 @@ Plan này đổi các điểm sau; spec và `docs/decisions.md` đã sửa theo.
 - **KH3:** bỏ; công cụ ghi bắt buộc truyền nhãn tài khoản.
 - **GD7:** Kho hoàn thành là duyệt thư mục đơn hoàn thành trên máy hoặc mạng, không phải đơn trên Lists (quyết định 30).
 - **Thêm:** nhiều danh sách đơn (quyết định 31); KH7 cài đè plugin.
+
+## 15. Bổ sung sau bước Checklist
+
+Số yêu cầu trong các mục trên theo spec cũ; spec hiện tại đã đánh số lại. Bước 6 sẽ soát lại toàn bộ.
+
+**Khối chờ phản hồi (CP1 đến CP8).**
+
+- `[[block]]` kiểu `teams_cho_phan_hoi` có trường `listen` như khối đầu vào.
+- Job tới khối: AHW đỗ job và gửi cho tiến trình nghe một dòng `{"wait": <khóa>, "inputs": {...}}`. Khóa là id job.
+- Tiến trình nghe giữ danh sách đơn đang đỗ trên đĩa. Mỗi 60 giây, với từng đơn: `GET /teams/{nhóm}/channels/{kênh}/messages/{chuỗi}/replies`, lấy tin sau mốc.
+- Có tin mà `mentions` chứa id tài khoản của khối: ghi dòng `{"resume": <khóa>, "outputs": {...}}`; AHW cho job chạy tiếp và trả `ack`.
+- AHW báo `{"cancel": <khóa>}` khi job bị hủy.
+- Giới hạn của Microsoft: 1 yêu cầu mỗi giây cho mỗi kênh. Plugin đọc tuần tự, cách nhau ít nhất 1 giây.
+
+**KH8 trong ahworkflow.** Mở rộng KH4: tiến trình nghe nhận dòng `wait` và `cancel`, trả dòng `resume`. Job đỗ theo cách khối `approval` đang đỗ (không chiếm chỗ chạy). Trạng thái đỗ lưu trên đĩa như hàng đợi.
+
+**Tự chạy tiếp sau đăng nhập (WF3, DV12).** Dùng lại KH8, không thêm cơ chế:
+
+- Khối hành động gặp tài khoản cần đăng nhập lại: exe thoát với mã riêng kèm `{"wait": "auth:<id tài khoản>"}`; AHW đỗ job thay vì tính là lỗi.
+- Tiến trình nghe theo dõi `accounts.json`; tài khoản đăng nhập lại thì ghi `resume` cho mọi job đỗ theo khóa đó. AHW chạy lại khối từ đầu.
+- Cần một tiến trình nghe luôn chạy cho plugin ngay cả khi workflow không có khối đầu vào Teams: khai ở mức plugin trong `plugin.toml`, không ở mức khối. Đây là điểm đổi so với mục 8 (KH4 ghi "một tiến trình cho mỗi khối"): **một tiến trình nghe cho mỗi plugin mỗi workflow đang chạy**, phục vụ mọi khối của plugin trong workflow đó.
+
+**KH9.** `Action` thêm `timeout_s`, trần 600 giây như khối.
+
+**Vai cột (quyết định 40).** Thay "ánh xạ cột" ở mục 6. Gán trong tab Thiết lập; lưu trong `sources.json`. Khối và công cụ nhận tên vai, không nhận tên cột.
+
+**Công tắc "tự nhận đơn" (DV2).** Trong `config` của khối đầu vào. Tắt thì tiến trình nghe không hỏi delta cho khối đó.
+
+**Một job chưa kết thúc cho mỗi đơn (DV3).** Tiến trình nghe cần biết job kết thúc: AHW gửi dòng `{"done": <khóa>}` khi job từ khối nguồn kết thúc. Cũng là dữ liệu KH5 cần để đếm job đang chạy.
+
+**Kiểm thử thêm.** Máy chủ giả cho `replies`: tin có tag, tin không tag, tin của chính tài khoản, tin tới lúc tiến trình tắt.
+
+**Rủi ro thêm.** Giao thức giữa AHW và tiến trình nghe giờ có sáu loại dòng (`job`, `ack`, `wait`, `resume`, `cancel`, `done`). Đây là phần phức tạp nhất của cả việc; nên làm và test ở ahworkflow trước mọi phần khác của plugin.

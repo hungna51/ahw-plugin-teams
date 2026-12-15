@@ -47,3 +47,17 @@ Quyết định 20 bị thay bởi 28. Quyết định 18 được sửa bởi 3
 33. **Dữ liệu plugin.** Đặt ở `%LOCALAPPDATA%\ahw-plugin-teams\`, ngoài thư mục plugin, để cài lại không mất.
 34. **Công cụ ghi.** Bắt buộc truyền nhãn tài khoản. Sửa quyết định 10 cho riêng công cụ ghi.
 35. **Gỡ plugin.** Không tự xóa token. Có nút "Đăng xuất tất cả".
+
+## Checklist 2026-12-15
+
+Quyết định 13 được sửa bởi 39. Quyết định 26 được nói rõ bởi 40.
+
+36. **Sửa theo phản hồi.** Workflow có khối chờ phản hồi: job dừng tới khi người check tag tài khoản của khối trong chuỗi đơn, rồi AI đọc tin mới, sửa và gửi check lại.
+37. **Điều kiện chạy tiếp.** Chỉ tin tag đúng tài khoản của khối. Khi chạy tiếp, job nhận mọi tin mới kể từ mốc, không chỉ tin có tag.
+38. **Phát hiện tin mới.** Đọc chuỗi của riêng các đơn đang đỗ, mỗi 60 giây, không dùng máy chủ. Chấp nhận rủi ro trái hướng dẫn "một lần mỗi ngày" của Microsoft.
+39. **Token hết hạn.** Sau khi đăng nhập lại, job tự chạy tiếp, không cần bấm trong workflow.
+40. **Vai cột.** Người dùng gán vai cột (trạng thái, hạn, người làm, người check, độ khó) cho từng nguồn. Không cố định tên cột trong mã.
+41. **Giới hạn chạy cùng lúc.** Job đỗ chờ duyệt hoặc chờ phản hồi không tính. Job tạm dừng vì lỗi có tính.
+42. **Chờ phản hồi không hết hạn.** Job đỗ tới khi có tin tag hoặc bị hủy.
+43. **Giữ ấm hội thoại AI 8 giờ.** Là tính năng của khối `ai` trong AHW; spec riêng ở ahworkflow, không thuộc plugin này.
+44. **Vòng sửa.** AHW không cho nối vòng trong một workflow; vòng sửa và gửi check lại làm bằng workflow gọi lại chính nó.
