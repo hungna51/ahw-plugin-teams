@@ -1,72 +1,12 @@
 //! Account tests I-TK-04, 05, 06, 08, 10 from specs/plugin-teams-tests.md.
 //! They run the real executable against a file-backed token store in a temp folder.
 
+mod support;
+
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-const TOKEN_AI: &str = "SECRET-TOKEN-AI-7f3a";
-const TOKEN_NGUOI: &str = "SECRET-TOKEN-NGUOI-91bc";
-
-struct Rig {
-    dir: tempfile::TempDir,
-}
-
-impl Rig {
-    /// Two signed-in accounts, `AI` (default for both roles) and `Nguoi`.
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let rig = Self { dir };
-        fs::create_dir_all(rig.data()).unwrap();
-        let so = json!({
-            "tai_khoan": [
-                {"nhan": "AI", "id": "id-ai", "ten": "Tài khoản AI", "email": "ai@example.com"},
-                {"nhan": "Nguoi", "id": "id-nguoi", "ten": "Nguyễn Văn A", "email": "a@example.com"},
-            ],
-            "mac_dinh_workflow": "AI",
-            "mac_dinh_ai": "AI",
-        });
-        fs::write(rig.data().join("accounts.json"), so.to_string()).unwrap();
-        fs::write(
-            rig.tokens(),
-            json!({"id-ai": TOKEN_AI, "id-nguoi": TOKEN_NGUOI}).to_string(),
-        )
-        .unwrap();
-        rig
-    }
-
-    fn data(&self) -> PathBuf {
-        self.dir.path().join("data")
-    }
-
-    fn tokens(&self) -> PathBuf {
-        self.dir.path().join("tokens.json")
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_teams-plugin"))
-            .args(args)
-            .env("AHW_TEAMS_DATA", self.data())
-            .env("AHW_TEAMS_TOKEN_STORE", self.tokens())
-            .env("LOCALAPPDATA", self.dir.path().join("local"))
-            .output()
-            .unwrap()
-    }
-
-    fn json(&self, path: PathBuf) -> Value {
-        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-    }
-
-    fn labels(&self) -> Vec<String> {
-        self.json(self.data().join("accounts.json"))["tai_khoan"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["nhan"].as_str().unwrap().to_string())
-            .collect()
-    }
-}
+use support::{Rig, TOKEN_AI};
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -169,7 +109,7 @@ fn i_tk_10_signing_out_the_default_account_clears_the_default() {
             .status
             .success()
     );
-    let so = rig.json(rig.data().join("accounts.json"));
+    let so = rig.accounts();
     assert_eq!(
         so["mac_dinh_ai"],
         Value::Null,
