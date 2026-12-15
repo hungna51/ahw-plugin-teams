@@ -1,6 +1,6 @@
 # Spec: Plugin Teams cho AHW
 
-Trạng thái: **bước 7 Test, chờ QA duyệt bộ test**. [Plan](plugin-teams-plan.md) · [Checklist](plugin-teams-checklist.md) · [Tasks](plugin-teams-tasks.md) · [Tests](plugin-teams-tests.md).
+Trạng thái: **bước 8 Implement**. Bộ test đã khóa 2026-12-15. [Plan](plugin-teams-plan.md) · [Checklist](plugin-teams-checklist.md) · [Tasks](plugin-teams-tasks.md) · [Tests](plugin-teams-tests.md).
 
 ## Mục tiêu
 
@@ -12,8 +12,8 @@ AHW có một plugin thay hẳn OhtaTeams cho đơn trên Microsoft Lists, tin n
 |---|---|
 | Tài khoản | Một người dùng Microsoft 365 đã đăng nhập vào plugin. |
 | Nhãn | Tên tự đặt cho một tài khoản (ví dụ `AI`, `Hùng`). Duy nhất trong plugin. Khối và công cụ gọi tài khoản bằng nhãn. |
-| Tài khoản cho workflow | Tài khoản dùng khi khối để trống nhãn. Chọn trong cài đặt plugin. |
-| Tài khoản AI | Tài khoản dùng khi công cụ đọc không truyền nhãn. Chọn trong cài đặt plugin. |
+| Tài khoản cho workflow | Tài khoản dùng khi khối để trống nhãn. Chọn trong tab Tài khoản. |
+| Tài khoản AI | Tài khoản dùng khi công cụ đọc không truyền nhãn. Chọn trong tab Tài khoản. |
 | Nguồn | Một danh sách đơn đã khai trong plugin (nhóm, kênh, danh sách), có tên riêng. Khối và tab chọn nguồn theo tên. |
 | Vai cột | Ý nghĩa người dùng gán cho một cột của nguồn: trạng thái, hạn, người làm, người check, độ khó. Mỗi nguồn gán riêng. |
 | Người làm | Người ở cột mang vai "người làm" của nguồn. "Giao đơn" là ghi vào cột này. |
@@ -38,7 +38,7 @@ Xem [docs/decisions.md](../docs/decisions.md).
 - **TK4.** Đăng xuất một tài khoản xóa token của tài khoản đó khỏi Windows Credential Manager. Các tài khoản khác không bị ảnh hưởng.
 - **TK5.** Token không bao giờ ghi ra tệp, nhật ký, hay đầu ra của khối, công cụ và tab.
 - **TK6.** Plugin giữ token riêng, không dùng chung `token.bin` của OhtaTeams.
-- **TK7.** Cài đặt plugin có hai lựa chọn: tài khoản cho workflow và tài khoản AI. Cả hai chọn từ danh sách nhãn.
+- **TK7.** Tab "Tài khoản" có hai lựa chọn: tài khoản cho workflow và tài khoản AI. Cả hai chọn từ danh sách nhãn. Plugin tự lưu hai lựa chọn này, không nằm trong cài đặt của AHW.
 - **TK8.** Nút "Đăng xuất tất cả" xóa mọi token của plugin. Gỡ plugin không tự xóa token.
 - **TK9.** Đổi nhãn luôn được phép. Trước khi đổi, plugin hỏi xác nhận kèm cảnh báo: khối đang ghi nhãn cũ sẽ lỗi. Plugin không biết khối nào đang dùng nhãn.
 - **TK10.** Đăng xuất tài khoản đang là mặc định (TK7) thì lựa chọn mặc định đó thành trống.
@@ -61,7 +61,7 @@ Mỗi hành động có cả dạng khối và dạng công cụ, nhận tham s�
 | Gửi tin vào chuỗi đơn | Nội dung, tag người, tệp kèm. Đơn chưa có chuỗi thì tạo chuỗi mới | `irreversible` |
 
 - **WF1.** Nhãn không tồn tại: hành động lỗi, thông báo nêu nhãn và danh sách nhãn hiện có.
-- **WF2.** Để trống nhãn mà chưa đặt tài khoản mặc định tương ứng: hành động lỗi, thông báo chỉ tới cài đặt plugin.
+- **WF2.** Để trống nhãn mà chưa đặt tài khoản mặc định tương ứng: hành động lỗi, thông báo chỉ tới tab Tài khoản.
 - **WF3.** Tài khoản cần đăng nhập lại, hành động dạng khối: job đỗ tại khối với lý do "Tài khoản `<nhãn>` cần đăng nhập lại", giữ nguyên dữ liệu đầu vào. Đăng nhập lại tài khoản đó xong, job tự chạy tiếp, không cần bấm gì trong workflow.
 - **WF4.** Tài khoản cần đăng nhập lại, hành động dạng công cụ: công cụ trả lỗi cùng nội dung cho AI.
 - **WF5.** Đầu ra của hành động ghi luôn có nhãn tài khoản đã dùng.
