@@ -1,0 +1,165 @@
+//! Shared rig for the I- tests: a temp data folder, a file token store and a fake Microsoft server.
+#![allow(dead_code)]
+
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+pub const TOKEN_AI: &str = "SECRET-TOKEN-AI-7f3a";
+pub const TOKEN_NGUOI: &str = "SECRET-TOKEN-NGUOI-91bc";
+
+pub struct Rig {
+    pub dir: tempfile::TempDir,
+}
+
+impl Rig {
+    /// Two signed-in accounts, `AI` (default for both roles) and `Nguoi`.
+    pub fn new() -> Self {
+        let rig = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(rig.data()).unwrap();
+        let so = json!({
+            "tai_khoan": [
+                {"nhan": "AI", "id": "id-ai", "ten": "Tài khoản AI", "email": "ai@example.com"},
+                {"nhan": "Nguoi", "id": "id-nguoi", "ten": "Nguyễn Văn A", "email": "a@example.com"},
+            ],
+            "mac_dinh_workflow": "AI",
+            "mac_dinh_ai": "AI",
+        });
+        fs::write(rig.data().join("accounts.json"), so.to_string()).unwrap();
+        fs::write(
+            rig.tokens(),
+            json!({"id-ai": TOKEN_AI, "id-nguoi": TOKEN_NGUOI}).to_string(),
+        )
+        .unwrap();
+        rig
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    pub fn tokens(&self) -> PathBuf {
+        self.dir.path().join("tokens.json")
+    }
+
+    /// The executable with the rig's folders; add arguments and more environment, then run.
+    pub fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_teams-plugin"));
+        c.env("AHW_TEAMS_DATA", self.data())
+            .env("AHW_TEAMS_TOKEN_STORE", self.tokens())
+            .env("LOCALAPPDATA", self.dir.path().join("local"));
+        c
+    }
+
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.command().args(args).output().unwrap()
+    }
+
+    pub fn json(&self, path: PathBuf) -> Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    pub fn accounts(&self) -> Value {
+        self.json(self.data().join("accounts.json"))
+    }
+
+    pub fn labels(&self) -> Vec<String> {
+        self.accounts()["tai_khoan"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["nhan"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+/// One answer of the fake server: the first route whose `METHOD /path-prefix` matches wins.
+pub struct Route {
+    pub khop: &'static str,
+    pub status: &'static str,
+    pub body: String,
+}
+
+pub fn route(khop: &'static str, status: &'static str, body: Value) -> Route {
+    Route {
+        khop,
+        status,
+        body: body.to_string(),
+    }
+}
+
+/// Stands in for login.microsoftonline.com and graph.microsoft.com. Records every request.
+pub struct FakeServer {
+    pub url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeServer {
+    pub fn start(routes: Vec<Route>) -> Self {
+        let nghe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", nghe.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let ghi = requests.clone();
+        // The thread ends with the test process.
+        std::thread::spawn(move || {
+            for s in nghe.incoming() {
+                let Ok(mut s) = s else { continue };
+                let yc = read_request(&mut s);
+                let dong_dau = yc.lines().next().unwrap_or("").to_string();
+                ghi.lock().unwrap().push(yc);
+                let (status, body) = routes
+                    .iter()
+                    .find(|r| dong_dau.starts_with(r.khop))
+                    .map(|r| (r.status, r.body.as_str()))
+                    .unwrap_or((
+                        "404 Not Found",
+                        r#"{"error":{"code":"NotFound","message":"no route in the fake server"}}"#,
+                    ));
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Self { url, requests }
+    }
+
+    /// Every request so far, headers lower-cased by nobody: match case-insensitively.
+    pub fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+fn read_request(s: &mut impl Read) -> String {
+    let mut yc = Vec::new();
+    let mut dem = [0u8; 8192];
+    loop {
+        let n = s.read(&mut dem).unwrap_or(0);
+        yc.extend_from_slice(&dem[..n]);
+        let chu = String::from_utf8_lossy(&yc);
+        if let Some(dau) = chu.find("\r\n\r\n") {
+            let dai: usize = chu
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|v| v.trim().parse().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            if yc.len() >= dau + 4 + dai {
+                break;
+            }
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&yc).to_string()
+}

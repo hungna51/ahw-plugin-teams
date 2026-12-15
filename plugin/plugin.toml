@@ -2,3 +2,21 @@
 title = "Teams"
 version = "0.1.0"
 description = "Đơn trên Microsoft Lists, tin nhắn Teams, tệp đính kèm."
+
+[[setting]]
+key = "tenant_id"
+label = "Tenant ID"
+kind = "text"
+description = "Directory (tenant) ID của app đã đăng ký trên Microsoft Entra."
+
+[[setting]]
+key = "client_id"
+label = "Client ID"
+kind = "text"
+description = "Application (client) ID của app đó. App cần nền tảng Mobile and desktop với redirect http://localhost."
+
+[[setting]]
+key = "cong_ty"
+label = "Tên công ty"
+kind = "text"
+description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."

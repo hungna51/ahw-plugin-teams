@@ -3,10 +3,14 @@
 //! The parsing modules were moved here from the OhtaTeams app and keep its
 //! Vietnamese identifiers.
 
+pub mod cau_hinh;
 pub mod chat;
+pub mod dang_nhap;
 pub mod delta;
 pub mod edit_order;
 pub mod loc;
 pub mod models;
 pub mod parse_graph;
 pub mod tai_khoan;
+
+pub use reqwest;
