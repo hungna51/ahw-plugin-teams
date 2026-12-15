@@ -1,0 +1,240 @@
+//! Reading orders, their attachments and their thread, for one source.
+
+use crate::chat::{doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
+use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
+use crate::models::{CotList, DonTeams, LoiTeams, TepDinhKem, ThoList, TinNhan};
+use crate::nguon::Nguon;
+use crate::parse_graph::{doc_cot, doc_toan_bo, id_nguoi_can, tim_list_nguoi};
+use serde_json::Value;
+
+const NOMETADATA: &str = "application/json;odata=nometadata";
+
+fn loi(s: impl Into<String>) -> LoiTeams {
+    LoiTeams::ThongThuong(s.into())
+}
+
+/// `(SharePoint scope, web address of the site)` of a list URL.
+/// The scheme and port of the list URL are kept, so a test server works.
+fn web_cua_list(list_url: &str) -> Result<(String, String), LoiTeams> {
+    let u = reqwest::Url::parse(list_url).map_err(|e| loi(format!("URL danh sách lỗi: {e}")))?;
+    let host = u
+        .host_str()
+        .ok_or_else(|| loi("URL danh sách thiếu host"))?
+        .to_string();
+    let duong = u.path();
+    let site = duong
+        .to_ascii_lowercase()
+        .find("/lists/")
+        .map_or("", |i| &duong[..i]);
+    let goc = u.origin().ascii_serialization();
+    Ok((scope_sharepoint(&host), format!("{goc}{site}")))
+}
+
+fn scope_sharepoint(host: &str) -> String {
+    format!("offline_access https://{host}/AllSites.Read")
+}
+
+/// The columns of a source's list and its orders.
+pub struct DanhSach {
+    pub cots: Vec<CotList>,
+    pub don: Vec<DonTeams>,
+}
+
+impl GraphClient {
+    /// Names of the people in the person columns of `t`, read from the site's user list.
+    // shortcut: one request per person, in turn; batch them when a list has hundreds of people.
+    async fn tai_nguoi(&self, site_id: &str, t: &ThoList) -> Result<Vec<String>, LoiTeams> {
+        let ids = id_nguoi_can(t);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ds = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{site_id}/lists?$select=id,webUrl,system&$top=999"
+            )))
+            .await?;
+        let Some(uil) = tim_list_nguoi(&ds) else {
+            return Ok(Vec::new());
+        };
+        let mut muc = Vec::new();
+        for id in ids {
+            let url = format!(
+                "/sites/{site_id}/lists/{uil}/items/{}?$select=id&$expand=fields($select=Title)",
+                urlencoding::encode(&id)
+            );
+            // A person who left the site has no row: the order then shows `#id`.
+            if let Ok(js) = self.get_json(YeuCau::get(&url)).await {
+                muc.push(js);
+            }
+        }
+        Ok(vec![format!("{{\"value\":[{}]}}", muc.join(","))])
+    }
+
+    async fn doc_trang(&self, n: &Nguon, dong: Vec<String>) -> Result<DanhSach, LoiTeams> {
+        let cot = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{}/lists/{}/columns",
+                n.site_id, n.list_id
+            )))
+            .await?;
+        let mut t = ThoList {
+            cot,
+            nguoi: Vec::new(),
+            dong,
+        };
+        t.nguoi = self.tai_nguoi(&n.site_id, &t).await?;
+        Ok(DanhSach {
+            cots: doc_cot(&t.cot),
+            don: doc_toan_bo(&t, &n.cot_chinh()),
+        })
+    }
+
+    /// Every order of the source (up to 50 000 rows).
+    pub async fn tai_danh_sach(&self, n: &Nguon) -> Result<DanhSach, LoiTeams> {
+        let url = format!(
+            "/sites/{}/lists/{}/items?$expand=fields&$top=5000",
+            n.site_id, n.list_id
+        );
+        let dong = self.get_trang(YeuCau::get(&url), 10).await?;
+        self.doc_trang(n, dong).await
+    }
+
+    pub async fn tai_mot_don(
+        &self,
+        n: &Nguon,
+        id: &str,
+    ) -> Result<(Vec<CotList>, DonTeams), LoiTeams> {
+        let url = format!(
+            "/sites/{}/lists/{}/items/{}?$expand=fields",
+            n.site_id,
+            n.list_id,
+            urlencoding::encode(id)
+        );
+        let muc = self.get_json(YeuCau::get(&url)).await?;
+        let ds = self
+            .doc_trang(n, vec![format!("{{\"value\":[{muc}]}}")])
+            .await?;
+        let don = ds
+            .don
+            .into_iter()
+            .next()
+            .ok_or_else(|| loi(format!("Không đọc được đơn `{id}` của nguồn `{}`", n.ten)))?;
+        Ok((ds.cots, don))
+    }
+
+    /// Attachments of an order. They are SharePoint list-item attachments, read over SharePoint REST.
+    pub async fn tep_cua_don(&self, n: &Nguon, id: &str) -> Result<Vec<TepDinhKem>, LoiTeams> {
+        let (scope, web) = web_cua_list(&n.list_url)?;
+        let url = format!(
+            "{web}/_api/web/lists(guid'{}')/items({})/AttachmentFiles",
+            n.list_id,
+            urlencoding::encode(id)
+        );
+        let yc = YeuCau {
+            accept: Some(NOMETADATA),
+            ..YeuCau::get(&url).scope(&scope)
+        };
+        Ok(doc_tep(&self.get_json(yc).await?))
+    }
+
+    /// `(size in bytes, last modified)` of one attachment.
+    pub async fn thong_tin_tep(
+        &self,
+        n: &Nguon,
+        tep: &TepDinhKem,
+    ) -> Result<(u64, String), LoiTeams> {
+        let (scope, web) = web_cua_list(&n.list_url)?;
+        let url = url_tai_tep(&web, &tep.duong_dan)
+            .replace("/$value", "?$select=Length,TimeLastModified");
+        let yc = YeuCau {
+            accept: Some(NOMETADATA),
+            ..YeuCau::get(&url).scope(&scope)
+        };
+        let v: Value =
+            serde_json::from_str(&self.get_json(yc).await?).map_err(|e| loi(e.to_string()))?;
+        // SharePoint sends the length as a string.
+        let dai = v["Length"]
+            .as_u64()
+            .or_else(|| v["Length"].as_str()?.parse().ok())
+            .unwrap_or(0);
+        Ok((
+            dai,
+            v["TimeLastModified"].as_str().unwrap_or("").to_string(),
+        ))
+    }
+
+    pub async fn tai_tep(&self, n: &Nguon, tep: &TepDinhKem) -> Result<Vec<u8>, LoiTeams> {
+        let (scope, web) = web_cua_list(&n.list_url)?;
+        let url = url_tai_tep(&web, &tep.duong_dan);
+        let res = self.gui(YeuCau::get(&url).scope(&scope)).await?;
+        res.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| loi(e.to_string()))
+    }
+
+    /// The order's thread, oldest message first.
+    // shortcut: the thread is found only through the order's conversation column, in the
+    // source's team. Add the search and channel-scan fallbacks when an order lacks the column.
+    pub async fn tai_chuoi(&self, n: &Nguon, don: &DonTeams) -> Result<Vec<TinNhan>, LoiTeams> {
+        let h = doc_hoi_thoai(&don.hoi_thoai_meta)
+            .into_iter()
+            .next()
+            .ok_or_else(|| loi(format!("Đơn `{}` chưa có chuỗi tin nhắn", don.title)))?;
+        let goc = format!(
+            "/teams/{}/channels/{}/messages/{}",
+            n.nhom_id,
+            urlencoding::encode(&h.channel_id),
+            urlencoding::encode(&h.conv_id)
+        );
+        let mut tin = doc_tin(
+            &self
+                .get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC))
+                .await?,
+        );
+        // 50 replies a page; 20 pages cover a thread of 1000 replies.
+        for trang in self
+            .get_trang(
+                YeuCau::get(&format!("{goc}/replies?$top=50")).scope(SCOPE_CHAT_DOC),
+                20,
+            )
+            .await?
+        {
+            tin.extend(doc_tin(&trang));
+        }
+        tin.sort_by_key(|t| t.luc);
+        Ok(tin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_cua_list;
+
+    #[test]
+    fn web_of_a_list_url() {
+        let (host, web) =
+            web_cua_list("https://contoso.sharepoint.com/sites/A/Lists/B/AllItems.aspx").unwrap();
+        assert_eq!(
+            (host.as_str(), web.as_str()),
+            (
+                "offline_access https://contoso.sharepoint.com/AllSites.Read",
+                "https://contoso.sharepoint.com/sites/A"
+            )
+        );
+        let (host, web) = web_cua_list("http://127.0.0.1:8080/sites/A/Lists/B").unwrap();
+        assert_eq!(
+            (host.as_str(), web.as_str()),
+            (
+                "offline_access https://127.0.0.1/AllSites.Read",
+                "http://127.0.0.1:8080/sites/A"
+            )
+        );
+        assert_eq!(
+            web_cua_list("https://contoso.sharepoint.com/Lists/B")
+                .unwrap()
+                .1,
+            "https://contoso.sharepoint.com"
+        );
+    }
+}

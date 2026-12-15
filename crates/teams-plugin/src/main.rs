@@ -1,7 +1,9 @@
 //! AHW plugin executable. The first argument picks the mode.
 
 mod dang_nhap;
+mod hanh_dong;
 
+use hanh_dong::Che;
 use std::process::ExitCode;
 use teams_graph::tai_khoan::{MacDinh, SoTaiKhoan, kho_token, thu_muc_du_lieu};
 
@@ -11,6 +13,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let ket_qua = match args.as_slice() {
+        ["block", ten] => return hanh_dong::chay(Che::Khoi, ten),
+        ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
         ["tab", "tai-khoan", lenh @ ..] => tai_khoan(lenh),
         ["login", lenh @ ..] => dang_nhap::chay(lenh),
         [mode, ..] if MODES.contains(mode) => Err(format!("mode `{mode}` is not implemented yet")),

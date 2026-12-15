@@ -71,6 +71,26 @@ impl Rig {
         self.json(self.data().join("accounts.json"))
     }
 
+    /// Sources `N1` (all five roles) and `N2` (no difficulty role) on the fake server `url`.
+    pub fn seed_sources(&self, url: &str) {
+        let vai = json!({"trang_thai": "TT", "han": "HAN", "nguoi_lam": "NL", "nguoi_check": "NC", "do_kho": "DK"});
+        let mut vai2 = vai.clone();
+        vai2.as_object_mut().unwrap().remove("do_kho");
+        let nguon = |ten: &str, vai: &Value| json!({"ten": ten, "nhom_id": "g1", "kenh_id": "k1", "site_id": "s1", "list_id": "l1", "list_url": format!("{url}/sites/A/Lists/B"), "vai": vai});
+        fs::write(
+            self.data().join("sources.json"),
+            json!({"nguon": [nguon("N1", &vai), nguon("N2", &vai2)]}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The job workspace a block runs in.
+    pub fn workspace(&self) -> PathBuf {
+        let ws = self.dir.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        ws
+    }
+
     pub fn labels(&self) -> Vec<String> {
         self.accounts()["tai_khoan"]
             .as_array()
@@ -90,11 +110,18 @@ pub struct Route {
     pub headers: String,
     /// Answers one request only, then the next matching route takes over.
     pub once: bool,
+    /// When set, the request line must also contain this text.
+    pub chua: Option<String>,
 }
 
 impl Route {
     pub fn once(mut self) -> Self {
         self.once = true;
+        self
+    }
+
+    pub fn contains(mut self, chua: &str) -> Self {
+        self.chua = Some(chua.to_string());
         self
     }
 
@@ -111,6 +138,7 @@ pub fn route(khop: &'static str, status: &'static str, body: Value) -> Route {
         body: body.to_string(),
         headers: String::new(),
         once: false,
+        chua: None,
     }
 }
 
@@ -136,10 +164,12 @@ impl FakeServer {
                 let yc = read_request(&mut s);
                 let dong_dau = yc.lines().next().unwrap_or("").to_string();
                 ghi.lock().unwrap().push(yc);
-                let (status, headers, body) = match routes
-                    .iter()
-                    .position(|r| dong_dau.starts_with(r.khop))
-                {
+                let (status, headers, body) = match routes.iter().position(|r| {
+                    dong_dau.starts_with(r.khop)
+                        && r.chua
+                            .as_ref()
+                            .is_none_or(|c| dong_dau.contains(c.as_str()))
+                }) {
                     Some(i) if routes[i].once => {
                         let r = routes.remove(i);
                         (r.status, r.headers, r.body)
