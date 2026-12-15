@@ -16,3 +16,21 @@
 12. **Duyệt trong workflow.** Dùng khối `approval` sẵn có, đặt theo từng bước. Không thêm cơ chế duyệt mới.
 13. **Token hết hạn.** Khối tạm dừng kèm lý do; đăng nhập lại thì khối chạy tiếp.
 14. **Giao hàng.** Một đợt duy nhất.
+
+## Clarify 2026-12-15
+
+Quyết định 8 bị thay bởi 19 đến 23. Quyết định 4 và 5 được sửa bởi 17.
+
+15. **Khung AHW.** Mã plugin nằm trọn ở repo này. Repo ahworkflow vẫn nhận các thay đổi khung chung mà plugin cần (mục KH trong spec).
+16. **Thay OhtaTeams.** Plugin thay hẳn OhtaTeams cho đơn, tin nhắn, tệp. Phần AI (Phòng AI, Thử nhanh, Mẫu vẽ, CAD) do workflow của AHW đảm nhận, không thuộc plugin.
+17. **Chủ crate.** Mã Graph của `ohta-teams-core` chuyển hẳn sang repo này và được sửa cho nhiều tài khoản. Repo không phụ thuộc `OHTA_TOOL`.
+18. **Màn hình.** GD1 đến GD4 và Kho hoàn thành. Không có ghim đơn, tính giá.
+19. **Teams là đầu vào.** Plugin khai báo một khối đầu vào. Đơn khớp bộ lọc của khối tự tạo job, không cần người bấm.
+20. **Nhận đơn mới.** Hai cách. Có máy chủ trung gian thì nhận tín hiệu đẩy. Không có thì hỏi thay đổi mỗi 30 đến 60 giây. Chỉ chạy khi AHW đang mở.
+21. **Giới hạn chạy cùng lúc.** Hai mức: giới hạn riêng ở mỗi khối đầu vào (mặc định 1) và trần chung của plugin. Đơn vượt giới hạn xếp hàng, không bị bỏ.
+22. **Phân loại rồi giao AI.** Một workflow phân loại đơn (ví dụ chấm độ khó) rồi gọi thẳng workflow làm đơn.
+23. **Bộ lọc.** Khối đầu vào lọc theo các cột của đơn (trạng thái, người phụ trách, độ khó).
+24. **Nhãn.** Đổi tên và xóa nhãn luôn được phép, có cảnh báo. Khối dùng nhãn không còn tồn tại thì báo lỗi khi chạy.
+25. **Tài khoản AI.** Là một tài khoản Microsoft 365 thật, đã có giấy phép Teams và đã ở trong kênh đơn.
+26. **Nguồn người.** Người phụ trách và người được tag lấy từ thành viên kênh đơn.
+27. **Tên.** Repo `ahw-plugin-teams`, công khai. `id` của plugin là `teams`.
