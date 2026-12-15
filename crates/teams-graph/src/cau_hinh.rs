@@ -5,6 +5,8 @@ use crate::tai_khoan::UngDung;
 pub struct CauHinh {
     pub tenant_id: String,
     pub client_id: String,
+    /// Company name for the User-Agent Microsoft asks for. May be empty.
+    pub cong_ty: String,
     /// `https://login.microsoftonline.com`; a debug build takes `AHW_TEAMS_LOGIN_URL` for tests.
     pub goc_dang_nhap: String,
     /// `https://graph.microsoft.com`; a debug build takes `AHW_TEAMS_GRAPH_URL` for tests.
@@ -25,6 +27,7 @@ impl CauHinh {
         Ok(Self {
             tenant_id: can("tenant_id")?,
             client_id: can("client_id")?,
+            cong_ty: std::env::var("AHW_SETTING_CONG_TY").unwrap_or_default(),
             goc_dang_nhap: goc("AHW_TEAMS_LOGIN_URL", "https://login.microsoftonline.com"),
             goc_graph: goc("AHW_TEAMS_GRAPH_URL", "https://graph.microsoft.com"),
         })

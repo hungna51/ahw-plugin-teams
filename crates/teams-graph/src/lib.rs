@@ -8,6 +8,7 @@ pub mod chat;
 pub mod dang_nhap;
 pub mod delta;
 pub mod edit_order;
+pub mod graph_client;
 pub mod loc;
 pub mod models;
 pub mod parse_graph;

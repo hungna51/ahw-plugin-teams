@@ -2,12 +2,14 @@
 #![allow(dead_code)]
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+use teams_graph::tai_khoan::TokenStore;
 
 pub const TOKEN_AI: &str = "SECRET-TOKEN-AI-7f3a";
 pub const TOKEN_NGUOI: &str = "SECRET-TOKEN-NGUOI-91bc";
@@ -80,10 +82,26 @@ impl Rig {
 }
 
 /// One answer of the fake server: the first route whose `METHOD /path-prefix` matches wins.
+/// `{URL}` in a body becomes the server's own address.
 pub struct Route {
     pub khop: &'static str,
     pub status: &'static str,
     pub body: String,
+    pub headers: String,
+    /// Answers one request only, then the next matching route takes over.
+    pub once: bool,
+}
+
+impl Route {
+    pub fn once(mut self) -> Self {
+        self.once = true;
+        self
+    }
+
+    pub fn header(mut self, ten: &str, gia_tri: &str) -> Self {
+        self.headers += &format!("{ten}: {gia_tri}\r\n");
+        self
+    }
 }
 
 pub fn route(khop: &'static str, status: &'static str, body: Value) -> Route {
@@ -91,6 +109,8 @@ pub fn route(khop: &'static str, status: &'static str, body: Value) -> Route {
         khop,
         status,
         body: body.to_string(),
+        headers: String::new(),
+        once: false,
     }
 }
 
@@ -101,9 +121,12 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
-    pub fn start(routes: Vec<Route>) -> Self {
+    pub fn start(mut routes: Vec<Route>) -> Self {
         let nghe = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", nghe.local_addr().unwrap());
+        for r in &mut routes {
+            r.body = r.body.replace("{URL}", &url);
+        }
         let requests = Arc::new(Mutex::new(Vec::new()));
         let ghi = requests.clone();
         // The thread ends with the test process.
@@ -113,17 +136,29 @@ impl FakeServer {
                 let yc = read_request(&mut s);
                 let dong_dau = yc.lines().next().unwrap_or("").to_string();
                 ghi.lock().unwrap().push(yc);
-                let (status, body) = routes
+                let (status, headers, body) = match routes
                     .iter()
-                    .find(|r| dong_dau.starts_with(r.khop))
-                    .map(|r| (r.status, r.body.as_str()))
-                    .unwrap_or((
+                    .position(|r| dong_dau.starts_with(r.khop))
+                {
+                    Some(i) if routes[i].once => {
+                        let r = routes.remove(i);
+                        (r.status, r.headers, r.body)
+                    }
+                    Some(i) => (
+                        routes[i].status,
+                        routes[i].headers.clone(),
+                        routes[i].body.clone(),
+                    ),
+                    None => (
                         "404 Not Found",
-                        r#"{"error":{"code":"NotFound","message":"no route in the fake server"}}"#,
-                    ));
+                        String::new(),
+                        r#"{"error":{"code":"NotFound","message":"no route in the fake server"}}"#
+                            .to_string(),
+                    ),
+                };
                 let _ = write!(
                     s,
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
             }
@@ -131,9 +166,34 @@ impl FakeServer {
         Self { url, requests }
     }
 
-    /// Every request so far, headers lower-cased by nobody: match case-insensitively.
     pub fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
+    }
+}
+
+/// Token store for tests that call the library in-process.
+#[derive(Default)]
+pub struct MemStore(pub Mutex<HashMap<String, String>>);
+
+impl MemStore {
+    pub fn with(id: &str, token: &str) -> Self {
+        let kho = Self::default();
+        kho.ghi(id, token).unwrap();
+        kho
+    }
+}
+
+impl TokenStore for MemStore {
+    fn doc(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
+    }
+    fn ghi(&self, id: &str, token: &str) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.into(), token.into());
+        Ok(())
+    }
+    fn xoa(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
     }
 }
 

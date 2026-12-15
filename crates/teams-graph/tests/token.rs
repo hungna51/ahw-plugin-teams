@@ -70,6 +70,7 @@ async fn doi(goc: &str, kho: &KhoNho) -> Result<String, LoiToken> {
         "id-ai",
     )
     .await
+    .map(|t| t.access)
 }
 
 #[tokio::test]
