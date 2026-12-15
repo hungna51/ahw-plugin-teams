@@ -1,6 +1,6 @@
 # Tests: Plugin Teams cho AHW
 
-Trạng thái: **bước 7 Test, chờ QA duyệt**. Sau khi duyệt, danh sách này bị khóa: không sửa test để cho mã qua. Muốn đổi phải quay lại bước 7 và xin duyệt lại.
+Trạng thái: **đã duyệt và khóa 2026-12-15**. Sửa sau khóa (có duyệt): I-TK-07, I-WF-02 ngày 2026-12-15, theo quyết định 45. Danh sách này bị khóa: không sửa test để cho mã qua. Muốn đổi phải quay lại bước 7 và xin duyệt lại.
 
 Spec: [plugin-teams.md](plugin-teams.md). Việc: [plugin-teams-tasks.md](plugin-teams-tasks.md).
 
@@ -52,7 +52,7 @@ Mã test viết trước mã chạy, đúng theo danh sách này; lúc viết xo
 | I-TK-04 | TK4 | Hai tài khoản | Đăng xuất `Nguoi` | Kho token không còn mục của `Nguoi`; mục của `AI` còn nguyên |
 | I-TK-05 | TK5 | Token giả có chuỗi dấu hiệu | Chạy mỗi khối, công cụ, tab một lần, kể cả đường lỗi | Chuỗi dấu hiệu không xuất hiện trong stdout, stderr, hay bất kỳ tệp nào dưới thư mục dữ liệu và workspace |
 | I-TK-06 | TK6 | Có tệp `token.bin` của OhtaTeams ở chỗ quen thuộc | Chạy một hành động | Tệp không bị đọc, không bị đổi |
-| I-TK-07 | TK7 | Hai tài khoản | Đọc khai báo cài đặt của plugin | Có hai lựa chọn tài khoản mặc định; giá trị chọn được là các nhãn hiện có |
+| I-TK-07 | TK7 | Hai tài khoản | Chạy tab Tài khoản; đặt mặc định cho workflow là `Nguoi`; đặt mặc định là nhãn không có | Tab có hai ô chọn mặc định, lựa chọn là các nhãn hiện có; lần đặt đầu được lưu; lần sau lỗi theo WF1 |
 | I-TK-08 | TK8 | Hai tài khoản | "Đăng xuất tất cả" | Kho token không còn mục nào của plugin |
 | I-TK-09 | TK9 | Nhãn `Nguoi` | Đổi nhãn thành `Hung` chưa xác nhận; rồi có xác nhận | Lần đầu: không đổi, trả cảnh báo. Lần hai: nhãn mới dùng được, nhãn cũ báo lỗi theo WF1 |
 | I-TK-10 | TK10 | `AI` đang là tài khoản AI mặc định | Đăng xuất `AI` | Lựa chọn tài khoản AI thành trống |
@@ -76,7 +76,7 @@ Mỗi test chạy cả dạng khối và dạng công cụ, trừ khi ghi khác.
 | I-HD-09 | Gửi tin | Đơn chưa có chuỗi | Gửi tin | Máy chủ giả nhận tin đầu chuỗi mới; id chuỗi được ghi lại vào đơn |
 | I-HD-10 | Mức | `plugin.toml` | Đọc mức của 8 công cụ | 5 công cụ đọc là `read`; 3 công cụ ghi là `irreversible` |
 | I-WF-01 | WF1 | Nhãn `Khong` không có | Hành động với `tai_khoan=Khong` | Lỗi nêu `Khong` và liệt kê `AI`, `Nguoi` |
-| I-WF-02 | WF2 | Chưa đặt tài khoản mặc định | Khối để trống nhãn; công cụ đọc để trống nhãn | Lỗi chỉ tới cài đặt plugin |
+| I-WF-02 | WF2 | Chưa đặt tài khoản mặc định | Khối để trống nhãn; công cụ đọc để trống nhãn | Lỗi chỉ tới tab Tài khoản |
 | I-WF-03 | WF3 | Token của `AI` bị từ chối | Chạy khối; rồi `listen` thấy `AI` đăng nhập lại | Khối thoát bằng yêu cầu đỗ khóa `auth:<id>`; `listen` in dòng `resume` cho khóa đó |
 | I-WF-04 | WF4 | Token của `AI` bị từ chối | Chạy công cụ | Lỗi "Tài khoản `AI` cần đăng nhập lại"; không có yêu cầu đỗ |
 | I-WF-05 | WF5 | | Ba hành động ghi thành công | Đầu ra có nhãn tài khoản đã dùng |

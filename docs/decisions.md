@@ -61,3 +61,8 @@ Quyết định 13 được sửa bởi 39. Quyết định 26 được nói rõ
 42. **Chờ phản hồi không hết hạn.** Job đỗ tới khi có tin tag hoặc bị hủy.
 43. **Giữ ấm hội thoại AI 8 giờ.** Là tính năng của khối `ai` trong AHW; spec riêng ở ahworkflow, không thuộc plugin này.
 44. **Vòng sửa.** AHW không cho nối vòng trong một workflow; vòng sửa và gửi check lại làm bằng workflow gọi lại chính nó.
+
+## Implement 2026-12-15
+
+45. **Tài khoản mặc định.** Hai tài khoản mặc định (cho workflow, cho AI) lưu trong `accounts.json` của plugin và đặt trong tab Tài khoản, không phải cài đặt của AHW. Lý do: cài đặt của AHW chỉ có lựa chọn cố định trong `plugin.toml` và plugin không ghi được vào đó. Sửa spec TK7, WF2 và test I-TK-07, I-WF-02.
+46. **Kho token.** Windows Credential Manager nhận tối đa 1280 ký tự mỗi mục (đo trên máy thật). Token cắt thành mảnh 1200 ký tự: mục `<id>.n` giữ số mảnh, `<id>.0`... giữ từng mảnh.

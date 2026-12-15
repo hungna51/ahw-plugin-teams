@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+keyring = "4.2.0"
 regex = "1"
 reqwest = { version = "0.12", features = ["json", "gzip", "stream"] }
 serde = { version = "1", features = ["derive"] }
@@ -14,6 +15,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
 urlencoding = "2.1"
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
 
 [lints]
 workspace = true
