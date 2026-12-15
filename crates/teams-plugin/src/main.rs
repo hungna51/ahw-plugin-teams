@@ -1,6 +1,7 @@
 //! AHW plugin executable. The first argument picks the mode.
 
 mod dang_nhap;
+mod ghi;
 mod hanh_dong;
 
 use hanh_dong::Che;

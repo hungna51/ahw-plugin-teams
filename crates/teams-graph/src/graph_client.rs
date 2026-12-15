@@ -31,7 +31,7 @@ pub struct YeuCau<'a> {
 }
 
 impl<'a> YeuCau<'a> {
-    fn moi(method: Method, url: &'a str) -> Self {
+    pub fn moi(method: Method, url: &'a str) -> Self {
         Self {
             method,
             url,
@@ -64,6 +64,16 @@ impl<'a> YeuCau<'a> {
 
     pub fn scope(mut self, scope: &'a str) -> Self {
         self.scope = scope;
+        self
+    }
+
+    pub fn accept(mut self, accept: &'a str) -> Self {
+        self.accept = Some(accept);
+        self
+    }
+
+    pub fn bytes(mut self, bytes: &'a [u8]) -> Self {
+        self.bytes = Some(bytes);
         self
     }
 

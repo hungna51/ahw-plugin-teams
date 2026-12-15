@@ -15,7 +15,7 @@ fn loi(s: impl Into<String>) -> LoiTeams {
 
 /// `(SharePoint scope, web address of the site)` of a list URL.
 /// The scheme and port of the list URL are kept, so a test server works.
-fn web_cua_list(list_url: &str) -> Result<(String, String), LoiTeams> {
+pub(crate) fn web_cua_list(list_url: &str) -> Result<(String, String), LoiTeams> {
     let u = reqwest::Url::parse(list_url).map_err(|e| loi(format!("URL danh sách lỗi: {e}")))?;
     let host = u
         .host_str()

@@ -86,7 +86,7 @@ fn doc_tham_so(che: Che) -> Result<Map<String, Value>, String> {
     Ok(ts)
 }
 
-fn chu<'a>(ts: &'a Map<String, Value>, ten: &str) -> Option<&'a str> {
+pub(crate) fn chu<'a>(ts: &'a Map<String, Value>, ten: &str) -> Option<&'a str> {
     ts.get(ten)
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
@@ -123,13 +123,17 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 5] = [
+    const CO: [&str; 8] = [
         "liet-ke-don",
         "doc-don",
         "liet-ke-tep",
         "tai-tep",
         "doc-chuoi",
+        "sua-don",
+        "dinh-tep",
+        "gui-tin",
     ];
+    const GHI: [&str; 3] = ["sua-don", "dinh-tep", "gui-tin"];
     if !CO.contains(&ten) {
         return Err(format!(
             "Không có hành động `{ten}`. Hành động hiện có: {}",
@@ -140,6 +144,10 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
     let thu_muc = thu_muc_du_lieu()?;
     let so_nguon = SoNguon::doc(&thu_muc)?;
     let nguon = chon_nguon(&so_nguon, ts)?;
+    // A tool that writes must say which account it writes as, so the confirm card shows it (spec WF6).
+    if che == Che::CongCu && GHI.contains(&ten) && chu(ts, "tai_khoan").is_none() {
+        return Err("Công cụ ghi bắt buộc truyền `tai_khoan` (nhãn tài khoản sẽ đứng tên)".into());
+    }
     let tai_khoan = chon_tai_khoan(&SoTaiKhoan::doc(&thu_muc)?, ts, che)?;
     let loc: BoLoc = match ts.get("loc") {
         Some(v) if !v.is_null() => {
@@ -227,6 +235,9 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                 }
                 Ok(json!({ "tep": da_luu, "_cong_tep": "tep" }))
             }
+            "sua-don" => crate::ghi::sua_don(&gc, nguon, &don, ts).await,
+            "dinh-tep" => crate::ghi::dinh_tep(&gc, nguon, &don, ts).await,
+            "gui-tin" => crate::ghi::gui_tin(&gc, nguon, &don, ts).await,
             _ => {
                 let d = gc.tai_mot_don(nguon, &don).await?.1;
                 let tin: Vec<Value> = gc
