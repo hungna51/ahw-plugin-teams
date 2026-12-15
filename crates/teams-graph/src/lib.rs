@@ -11,6 +11,7 @@ pub mod edit_order;
 pub mod graph_client;
 pub mod loc;
 pub mod models;
+pub mod nguon;
 pub mod parse_graph;
 pub mod tai_khoan;
 
