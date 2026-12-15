@@ -1,6 +1,6 @@
 # Checklist: Plugin Teams cho AHW
 
-Trạng thái: **bước 4 Checklist, chờ QA duyệt**. Soát [plugin-teams.md](plugin-teams.md) ngày 2026-12-15.
+Trạng thái: **đã duyệt 2026-12-15**. Soát [plugin-teams.md](plugin-teams.md) ngày 2026-12-15.
 
 Câu hỏi soát: mỗi yêu cầu có viết được test đạt / không đạt mà không phải đoán không?
 

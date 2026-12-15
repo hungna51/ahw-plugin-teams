@@ -1,6 +1,6 @@
 # Spec: Plugin Teams cho AHW
 
-Trạng thái: **bước 4 Checklist, chờ QA duyệt**. Plan: [plugin-teams-plan.md](plugin-teams-plan.md). Checklist: [plugin-teams-checklist.md](plugin-teams-checklist.md).
+Trạng thái: **bước 7 Test, chờ QA duyệt bộ test**. [Plan](plugin-teams-plan.md) · [Checklist](plugin-teams-checklist.md) · [Tasks](plugin-teams-tasks.md) · [Tests](plugin-teams-tests.md).
 
 ## Mục tiêu
 
@@ -73,14 +73,14 @@ Mỗi hành động có cả dạng khối và dạng công cụ, nhận tham s�
 
 - **DV1.** Khối đầu vào chọn một nguồn và có bộ lọc theo vai cột. Mỗi vai cột nhận một danh sách giá trị chấp nhận. Đơn khớp khi mọi vai cột có khai đều khớp. Vai cột để trống thì không lọc theo vai đó.
 - **DV2.** Khối có công tắc "tự nhận đơn". Tắt: khối không tự tạo job, chỉ nhận job do workflow khác gọi (DV10). Bật: bộ lọc phải có ít nhất một vai cột, thiếu thì khối báo lỗi cấu hình.
-- **DV3.** Đơn chuyển từ không khớp sang khớp bộ lọc tạo một job. Mỗi đơn có nhiều nhất một job chưa kết thúc cho mỗi khối đầu vào: đơn khớp lại trong lúc job trước chưa kết thúc thì không tạo job mới.
+- **DV3.** Đơn chuyển từ không khớp sang khớp bộ lọc tạo một job. Mỗi đơn có nhiều nhất một job chưa kết thúc cho mỗi khối đầu vào: đơn khớp lại trong lúc job trước chưa kết thúc thì không tạo job mới. Giới hạn này chỉ áp cho job tự nhận; job do workflow gọi (DV10) luôn được tạo.
 - **DV4.** Tắt mở AHW không làm một đơn tạo job lần hai và không làm sót đơn khớp trong lúc tắt.
 - **DV5.** Job mang theo: tên nguồn, mã đơn, id đơn, mọi cột của đơn, danh sách tệp đính kèm.
 - **DV6.** Plugin hỏi thay đổi của danh sách mỗi 30 giây (chỉnh được, 15 đến 300 giây). Chỉ khi workflow đang chạy trong AHW.
 - **DV7.** Lần chạy đầu tiên của một khối đầu vào, và lần đầu sau khi đổi nguồn hoặc bộ lọc của khối: các đơn đang khớp không tạo job; chỉ đơn khớp về sau mới tạo.
 - **DV8.** Mỗi khối đầu vào có "số đơn chạy cùng lúc tối đa", mặc định 1. Cài đặt plugin có trần chung cho tổng số job đang chạy từ mọi khối đầu vào Teams của mọi workflow, mặc định 3.
 - **DV9.** Đơn vượt giới hạn ở DV8 xếp hàng theo thứ tự tới, hiện trong hàng đợi của khối đầu vào, không bị bỏ.
-- **DV10.** Một workflow gọi thẳng được workflow khác và truyền đơn sang; job mới vào ở khối đầu vào Teams của workflow được gọi, và tính vào DV8 của khối đó. Một workflow gọi được chính nó.
+- **DV10.** Một workflow gọi thẳng được workflow khác và truyền đơn sang; job mới vào ở khối đầu vào Teams của workflow được gọi, và tính vào DV8 của khối đó. Một workflow gọi được chính nó. Job gọi không chờ job được gọi.
 - **DV11.** Mất mạng hoặc Microsoft báo quá tải: plugin chờ rồi thử lại, khối không chuyển sang lỗi. Microsoft yêu cầu chờ bao lâu thì chờ đúng bấy lâu.
 - **DV12.** Khối đầu vào dùng tài khoản theo nhãn (WF1, WF2). Tài khoản cần đăng nhập lại: khối tạm dừng với lý do như WF3 và tự nghe lại sau khi đăng nhập.
 
