@@ -1,1 +1,11 @@
 //! Microsoft Graph client for Lists orders, Teams order threads and attachments.
+//!
+//! The parsing modules were moved here from the OhtaTeams app and keep its
+//! Vietnamese identifiers.
+
+pub mod chat;
+pub mod delta;
+pub mod edit_order;
+pub mod loc;
+pub mod models;
+pub mod parse_graph;

@@ -11,7 +11,10 @@ const RULES = [
   ["email", /\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b/g],
 ];
 // Placeholders that are safe to publish.
-const ALLOWED = [/^0{8}-/, /^contoso\./i, /@example\.(com|org)$/i, /@users\.noreply\.github\.com$/i];
+const ALLOWED = [
+  /^0{8}-/,
+  /^2a527703-1f6f-4559-a332-d8a7d288cd88$/, // Microsoft's SharePoint app for Teams, same in every tenant
+  /contoso\.sharepoint\.com$/i, /@odata\.type$/i, /@example\.(com|org)$/i, /@users\.noreply\.github\.com$/i];
 
 export function scan(text) {
   const hits = [];
