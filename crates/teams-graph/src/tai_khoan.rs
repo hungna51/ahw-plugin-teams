@@ -216,6 +216,34 @@ impl SoTaiKhoan {
         Ok(())
     }
 
+    /// Renames `cu` to `moi`, updating defaults that pointed at `cu` (spec TK3, TK9).
+    pub fn doi_nhan(&mut self, cu: &str, moi: &str) -> Result<(), String> {
+        let moi = moi.trim();
+        if moi.is_empty() {
+            return Err("Nhãn mới không được để trống.".into());
+        }
+        self.tim(cu)?;
+        if cu == moi {
+            return Ok(());
+        }
+        if self.tai_khoan.iter().any(|t| t.nhan == moi) {
+            return Err(format!("Nhãn `{moi}` đã được dùng"));
+        }
+        for t in &mut self.tai_khoan {
+            if t.nhan == cu {
+                t.nhan = moi.to_string();
+                break;
+            }
+        }
+        for vai in [MacDinh::Workflow, MacDinh::Ai] {
+            let o = self.o_mac_dinh(vai);
+            if o.as_deref() == Some(cu) {
+                *o = Some(moi.to_string());
+            }
+        }
+        Ok(())
+    }
+
     fn o_mac_dinh(&mut self, vai: MacDinh) -> &mut Option<String> {
         match vai {
             MacDinh::Workflow => &mut self.mac_dinh_workflow,

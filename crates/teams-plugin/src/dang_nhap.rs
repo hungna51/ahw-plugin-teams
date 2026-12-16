@@ -9,13 +9,52 @@ use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, kho_token, thu_muc_du_lieu};
 
 const CHO_TOI_DA: Duration = Duration::from_secs(300);
 
-/// `--label <nhãn>` adds an account; `--lai <nhãn>` signs an existing one in again.
+fn cho_toi_da() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Ok(ms) = std::env::var("AHW_TEAMS_LOGIN_TIMEOUT_MS")
+        && let Ok(v) = ms.trim().parse::<u64>()
+    {
+        return Duration::from_millis(v);
+    }
+    CHO_TOI_DA
+}
+
+fn doc_nhan_stdin() -> Result<String, String> {
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .map_err(|e| e.to_string())?;
+    let s = raw.trim().to_string();
+    if s.is_empty() {
+        return Err("Thiếu nhãn tài khoản trên stdin".into());
+    }
+    Ok(s)
+}
+
+fn doc_nhan_env() -> Result<String, String> {
+    let raw = std::env::var("AHW_TEAMS_LOGIN_LABEL").unwrap_or_default();
+    let s = raw.trim().to_string();
+    if s.is_empty() {
+        return Err("Thiếu nhãn tài khoản trong AHW_TEAMS_LOGIN_LABEL".into());
+    }
+    Ok(s)
+}
+
+/// `--label <nhãn>` / `--label-stdin` / `--label-env` adds an account; `--lai*` signs an existing one in again.
 pub fn chay(args: &[&str]) -> Result<String, String> {
-    let (nhan, lai) = match args {
-        ["--label", nhan] => (*nhan, false),
-        ["--lai", nhan] => (*nhan, true),
-        _ => return Err("usage: teams-plugin login --label <nhãn> | --lai <nhãn>".into()),
+    let (nhan_owned, lai) = match args {
+        ["--label", nhan] => ((*nhan).to_string(), false),
+        ["--lai", nhan] => ((*nhan).to_string(), true),
+        ["--label-stdin"] => (doc_nhan_stdin()?, false),
+        ["--lai-stdin"] => (doc_nhan_stdin()?, true),
+        ["--label-env"] => (doc_nhan_env()?, false),
+        ["--lai-env"] => (doc_nhan_env()?, true),
+        _ => return Err(
+            "usage: teams-plugin login --label <nhãn> | --lai <nhãn> | --label-stdin | --lai-stdin | --label-env | --lai-env"
+                .into(),
+        ),
     };
+    let nhan = nhan_owned.as_str();
     let thu_muc = thu_muc_du_lieu()?;
     let mut so = SoTaiKhoan::doc(&thu_muc)?;
     // Checked before the browser opens (spec TK3).
@@ -97,7 +136,7 @@ fn mo_trinh_duyet(url: &str) {
 /// Waits for the browser to come back with `?code=...&state=...`.
 fn cho_ma(nghe: &TcpListener, state: &str) -> Result<String, String> {
     nghe.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let han = Instant::now() + CHO_TOI_DA;
+    let han = Instant::now() + cho_toi_da();
     loop {
         match nghe.accept() {
             Ok((s, _)) => {

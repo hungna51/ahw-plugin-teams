@@ -963,7 +963,7 @@ fn i_gd_04_order_detail_downloads_and_attaches_files() {
         &rig,
         &sv.url,
         &dl_cmd,
-        &json!({"inputs": {"tep": "a.pdf"}}),
+        &json!({"inputs": {"tep": "/sites/A/Lists/B/Attachments/7/a.pdf"}}),
         &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
     );
     let saved = dl_dir.join("a.pdf");
@@ -1251,6 +1251,33 @@ fn i_gd_04c_duplicate_attachment_filenames_select_by_path() {
         &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
     );
     assert_eq!(std::fs::read(dl_dir.join("a.pdf")).unwrap(), b"PDF-DIR2");
+}
+
+#[test]
+fn i_gd_04d_download_by_file_name_is_rejected_only_path_identifies_file() {
+    let rig = support::Rig::new();
+    let dl_dir = rig.dir.path().join("downloads_name");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    let sv = FakeServer::start(detail_routes(support::hanh_dong::token_ok()));
+    rig.seed_sources(&sv.url);
+    let screen = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let dl_cmd = cmd_of_action(&screen, "Tải tệp");
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_tab_env(
+            &rig,
+            &sv.url,
+            &dl_cmd,
+            &json!({"inputs": {"tep": "a.pdf"}}),
+            &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+        )
+    }));
+    assert!(r.is_err(), "file name alone must not select an attachment");
+    assert!(!dl_dir.join("a.pdf").exists());
 }
 
 #[test]
