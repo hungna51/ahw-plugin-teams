@@ -214,17 +214,46 @@ impl GraphClient {
             .map_err(|e| loi(e.to_string()))
     }
 
-    /// Downloads raw bytes from a hosted image or SharePoint URL.
+    /// Downloads raw bytes from a hosted Microsoft Graph image or the source's SharePoint host.
     pub async fn tai_bytes_url(&self, n: &Nguon, url: &str) -> Result<Vec<u8>, LoiTeams> {
-        let muc = url
-            .strip_prefix("https://graph.microsoft.com/v1.0")
-            .or_else(|| url.strip_prefix("HTTPS://GRAPH.MICROSOFT.COM/V1.0"))
-            .unwrap_or(url);
-        let scope = match web_cua_list(&n.list_url) {
-            Ok((sc, web)) if muc.starts_with(&web) => sc,
-            _ => SCOPE_CHAT_DOC.to_string(),
+        let (muc, scope) = if url.starts_with('/') && !url.starts_with("//") {
+            (url.to_string(), SCOPE_CHAT_DOC.to_string())
+        } else {
+            let parsed = reqwest::Url::parse(url)
+                .map_err(|e| loi(format!("URL ảnh không hợp lệ `{url}`: {e}")))?;
+            let path_and_query = || {
+                let path = parsed
+                    .path()
+                    .strip_prefix("/v1.0")
+                    .or_else(|| parsed.path().strip_prefix("/V1.0"))
+                    .unwrap_or(parsed.path());
+                match parsed.query() {
+                    Some(q) => format!("{path}?{q}"),
+                    None => path.to_string(),
+                }
+            };
+            let is_graph_host = parsed.scheme().eq_ignore_ascii_case("https")
+                && parsed
+                    .host_str()
+                    .is_some_and(|h| h.eq_ignore_ascii_case("graph.microsoft.com"))
+                && (parsed.path().starts_with("/v1.0/") || parsed.path().starts_with("/V1.0/"));
+            let matches_cfg_graph = reqwest::Url::parse(self.goc_graph())
+                .ok()
+                .is_some_and(|g| g.origin() == parsed.origin());
+            if is_graph_host || matches_cfg_graph {
+                (path_and_query(), SCOPE_CHAT_DOC.to_string())
+            } else if let Ok((sc, web)) = web_cua_list(&n.list_url)
+                && let Ok(web_u) = reqwest::Url::parse(&web)
+                && web_u.origin() == parsed.origin()
+            {
+                (url.to_string(), sc)
+            } else {
+                return Err(loi(format!(
+                    "Từ chối tải URL ngoài Microsoft Graph hoặc SharePoint của nguồn: {url}"
+                )));
+            }
         };
-        let res = self.gui(YeuCau::get(muc).scope(&scope)).await?;
+        let res = self.gui(YeuCau::get(&muc).scope(&scope)).await?;
         res.bytes()
             .await
             .map(|b| b.to_vec())

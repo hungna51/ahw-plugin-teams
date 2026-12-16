@@ -4,9 +4,10 @@
 
 use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin, lay_inputs, o_chu};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use teams_graph::cau_hinh::CauHinh;
+use teams_graph::chat::ten_tep_khong_trung;
 use teams_graph::ghi::ThanhVien;
 use teams_graph::graph_client::GraphClient;
 use teams_graph::models::{CotList, DonTeams, TepDinhKem, TinNhan};
@@ -27,7 +28,7 @@ struct DuLieuChiTiet<'a> {
     tin: &'a [TinNhan],
     anh_cuc_bo: &'a [Vec<String>],
     chuoi_err: Option<&'a str>,
-    tep: &'a [TepDinhKem],
+    tep: &'a Result<Vec<TepDinhKem>, String>,
     thanh_vien: &'a Result<Vec<ThanhVien>, String>,
     don_id: String,
     thong_bao: Option<String>,
@@ -96,13 +97,29 @@ async fn tai_anh_cuc_bo(
     let thu_muc = data_dir.join("cache").join("anh").join(ten_an_toan(don_id));
     let _ = std::fs::create_dir_all(&thu_muc);
     let mut tong_bytes = 0usize;
-    let mut kq = Vec::with_capacity(tin.len());
+    let mut kq = vec![Vec::new(); tin.len()];
+    let start = tin.len().saturating_sub(MAX_TIN_TRONG_CHUOI);
 
-    for (mi, t) in tin.iter().enumerate() {
+    for mi in (start..tin.len()).rev() {
+        let t = &tin[mi];
+        let msg_key = if t.id.is_empty() {
+            mi.to_string()
+        } else {
+            ten_an_toan(&t.id)
+        };
         let mut ds = Vec::new();
         for (ai, url) in t.anh.iter().enumerate() {
             if tong_bytes >= MAX_MAN_HINH_ANH {
                 break;
+            }
+            let file = thu_muc.join(format!("{msg_key}_{ai}.{}", duoi_anh_tu_url(url)));
+            if let Ok(meta) = std::fs::metadata(&file) {
+                let len = meta.len() as usize;
+                if len > 0 && len <= MAX_ANH_BYTES && tong_bytes + len <= MAX_MAN_HINH_ANH {
+                    tong_bytes += len;
+                    ds.push(file.to_string_lossy().into_owned());
+                    continue;
+                }
             }
             let Ok(bytes) = gc.tai_bytes_url(nguon, url).await else {
                 continue;
@@ -113,15 +130,44 @@ async fn tai_anh_cuc_bo(
             if tong_bytes + bytes.len() > MAX_MAN_HINH_ANH {
                 break;
             }
-            let file = thu_muc.join(format!("{mi}_{ai}.{}", duoi_anh_tu_url(url)));
             if std::fs::write(&file, &bytes).is_ok() {
                 tong_bytes += bytes.len();
                 ds.push(file.to_string_lossy().into_owned());
             }
         }
-        kq.push(ds);
+        kq[mi] = ds;
     }
     kq
+}
+
+fn gia_tri_ban_dau(don: &DonTeams, vai: Vai) -> String {
+    match vai {
+        Vai::TrangThai => don.trang_thai.clone(),
+        Vai::Han => don
+            .han
+            .map(|h| h.format("%Y-%m-%d").to_string())
+            .unwrap_or_default(),
+        Vai::NguoiLam => don.trien_khai.clone(),
+        Vai::NguoiCheck => don.check.clone(),
+        Vai::DoKho => don.do_kho.clone(),
+    }
+}
+
+fn tach_nhieu(s: &str) -> Vec<&str> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+fn giong_ban_dau(cu: &str, moi: &str, multi: bool) -> bool {
+    if moi.trim() == cu.trim() {
+        return true;
+    }
+    if multi {
+        return tach_nhieu(cu) == tach_nhieu(moi);
+    }
+    false
 }
 
 fn lua_chon_nguoi(tv: &[ThanhVien], mac_dinh_nhan: &str) -> Vec<Value> {
@@ -139,10 +185,6 @@ fn tao_o_sua(
     thanh_vien: &Result<Vec<ThanhVien>, String>,
 ) -> Vec<Value> {
     let mut inputs = Vec::new();
-    let han_str = don
-        .han
-        .map(|h| h.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
 
     for vai in [
         Vai::TrangThai,
@@ -157,13 +199,7 @@ fn tao_o_sua(
         let ten_o = vai.ten();
         let nhan_vai = vai.to_string();
         let cot = cots.iter().find(|c| c.ten == cot_ten);
-        let mac_dinh = match vai {
-            Vai::TrangThai => don.trang_thai.as_str(),
-            Vai::Han => han_str.as_str(),
-            Vai::NguoiLam => don.trien_khai.as_str(),
-            Vai::NguoiCheck => don.check.as_str(),
-            Vai::DoKho => don.do_kho.as_str(),
-        };
+        let mac_dinh = gia_tri_ban_dau(don, vai);
 
         let mut o = match vai {
             Vai::Han => json!({
@@ -176,7 +212,7 @@ fn tao_o_sua(
                 Ok(tv) => {
                     let mut choices = lua_chon_nguoi(tv, "(Giữ nguyên)");
                     let da_chon = if tv.iter().any(|t| t.ten == mac_dinh) {
-                        mac_dinh
+                        mac_dinh.as_str()
                     } else {
                         if !mac_dinh.is_empty() && !mac_dinh.contains(',') {
                             choices.push(json!(mac_dinh));
@@ -199,9 +235,9 @@ fn tao_o_sua(
                 }),
             },
             _ => {
-                if let Some(c) = cot.filter(|c| !c.lua_chon.is_empty()) {
+                if let Some(c) = cot.filter(|c| !c.lua_chon.is_empty() && !c.chon_nhieu) {
                     let mut choices: Vec<Value> = c.lua_chon.iter().map(|s| json!(s)).collect();
-                    if !mac_dinh.is_empty() && !c.lua_chon.iter().any(|s| s == mac_dinh) {
+                    if !mac_dinh.is_empty() && !c.lua_chon.iter().any(|s| s == &mac_dinh) {
                         choices.push(json!(mac_dinh));
                     }
                     json!({
@@ -352,7 +388,7 @@ async fn thuc_hien_hanh_dong(
             rt_gc.tai_khoan().nhan
         ))),
         Some("sua") => {
-            let (cots, _) = rt_gc
+            let (cots, don) = rt_gc
                 .tai_mot_don(nguon, don_id)
                 .await
                 .map_err(|e| e.msg())?;
@@ -368,15 +404,28 @@ async fn thuc_hien_hanh_dong(
                 if val.is_empty() {
                     continue;
                 }
-                let is_num = nguon
+                let cot = nguon
                     .cot(vai)
                     .ok()
-                    .and_then(|t| cots.iter().find(|c| c.ten == t))
-                    .is_some_and(|c| c.loai == "number");
+                    .and_then(|t| cots.iter().find(|c| c.ten == t));
+                let is_num = cot.is_some_and(|c| c.loai == "number");
+                let is_multi = cot.is_some_and(|c| c.chon_nhieu);
+                let mac_dinh = gia_tri_ban_dau(&don, vai);
+                if giong_ban_dau(&mac_dinh, val, is_multi) {
+                    continue;
+                }
                 let json_val = if is_num {
                     val.parse::<f64>()
                         .map(Value::from)
                         .unwrap_or_else(|_| json!(val))
+                } else if is_multi {
+                    let ds: Vec<Value> = val
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| json!(s))
+                        .collect();
+                    Value::Array(ds)
                 } else {
                     json!(val)
                 };
@@ -419,8 +468,8 @@ async fn thuc_hien_hanh_dong(
             )))
         }
         Some("tai-tep") => {
-            let ten = o_chu(inputs, "tep");
-            if ten.is_empty() {
+            let chon = o_chu(inputs, "tep");
+            if chon.is_empty() {
                 return Err("Hãy chọn tệp cần tải.".into());
             }
             let ds = rt_gc
@@ -429,8 +478,8 @@ async fn thuc_hien_hanh_dong(
                 .map_err(|e| e.msg())?;
             let tep = ds
                 .into_iter()
-                .find(|t| t.ten == ten)
-                .ok_or_else(|| format!("Không tìm thấy tệp `{ten}` trên đơn."))?;
+                .find(|t| t.duong_dan == chon || t.ten == chon)
+                .ok_or_else(|| format!("Không tìm thấy tệp `{chon}` trên đơn."))?;
             let bytes = rt_gc.tai_tep(nguon, &tep).await.map_err(|e| e.msg())?;
             let dich_dir = thu_muc_tai(data_dir);
             std::fs::create_dir_all(&dich_dir)
@@ -439,11 +488,16 @@ async fn thuc_hien_hanh_dong(
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| format!("Tên tệp không hợp lệ: {}", tep.ten))?;
-            let dich = dich_dir.join(ten_tep);
+            let da_co: Vec<String> = std::fs::read_dir(&dich_dir)
+                .map_err(|e| format!("Không đọc được thư mục tải `{}`: {e}", dich_dir.display()))?
+                .filter_map(|e| e.ok()?.file_name().to_str().map(String::from))
+                .collect();
+            let ten_luu = ten_tep_khong_trung(ten_tep, &da_co);
+            let dich = dich_dir.join(&ten_luu);
             std::fs::write(&dich, &bytes)
                 .map_err(|e| format!("Không ghi được `{}`: {e}", dich.display()))?;
             Ok(Some(format!(
-                "Đã tải `{ten_tep}` vào `{}`.",
+                "Đã tải `{ten_luu}` vào `{}`.",
                 dich.display()
             )))
         }
@@ -480,6 +534,9 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
     if let Err(err_tv) = dl.thanh_vien {
         dau_chu.push_str(&format!("\nLỗi đọc thành viên kênh: {err_tv}"));
     }
+    if let Err(err_tep) = dl.tep {
+        dau_chu.push_str(&format!("\nLỗi đọc tệp đính kèm: {err_tep}"));
+    }
 
     let o_sua = tao_o_sua(dl.nguon, dl.cots, dl.don, dl.thanh_vien);
     let cot_rows = bang_cot(dl.don, dl.cots);
@@ -514,8 +571,23 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
             { "name": "tep", "label": "Tệp cần đính", "kind": "file", "required": true }
         ]
     })];
-    if !dl.tep.is_empty() {
-        let choices: Vec<Value> = dl.tep.iter().map(|t| json!(t.ten)).collect();
+    let tep_ds: &[TepDinhKem] = dl.tep.as_deref().unwrap_or(&[]);
+    if !tep_ds.is_empty() {
+        let mut dem: HashMap<&str, usize> = HashMap::new();
+        for t in tep_ds {
+            *dem.entry(t.ten.as_str()).or_insert(0) += 1;
+        }
+        let choices: Vec<Value> = tep_ds
+            .iter()
+            .map(|t| {
+                let label = if dem.get(t.ten.as_str()).copied().unwrap_or(0) > 1 {
+                    format!("{} ({})", t.ten, t.duong_dan)
+                } else {
+                    t.ten.clone()
+                };
+                json!({ "value": t.duong_dan, "label": label })
+            })
+            .collect();
         file_actions.insert(
             0,
             json!({
@@ -523,12 +595,12 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
                 "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "tai-tep", don_id],
                 "timeout_s": 120,
                 "inputs": [
-                    { "name": "tep", "label": "Chọn tệp", "kind": "choice", "choices": choices, "default": dl.tep[0].ten }
+                    { "name": "tep", "label": "Chọn tệp", "kind": "choice", "choices": choices, "default": tep_ds[0].duong_dan }
                 ]
             }),
         );
     }
-    let file_rows: Vec<Value> = dl.tep.iter().map(|t| json!([t.ten, t.duong_dan])).collect();
+    let file_rows: Vec<Value> = tep_ds.iter().map(|t| json!([t.ten, t.duong_dan])).collect();
 
     let mut thong_tin_actions = vec![
         json!({
@@ -648,7 +720,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         .map_err(|e| e.msg())?;
     let tep = rt
         .block_on(gc.tep_cua_don(nguon, don_id))
-        .unwrap_or_default();
+        .map_err(|e| e.msg());
     let thanh_vien = rt.block_on(gc.thanh_vien_kenh(nguon)).map_err(|e| e.msg());
     let (tin, anh_cuc_bo, chuoi_err) = match rt.block_on(gc.tai_chuoi(nguon, &don)) {
         Ok(ds) => {
