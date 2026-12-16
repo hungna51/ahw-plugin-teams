@@ -6,3 +6,7 @@ Plugin cho AHW: đơn trên Microsoft Lists, tin nhắn Teams, tệp đính kèm
 
 - Spec: [specs/plugin-teams.md](specs/plugin-teams.md)
 - Quyết định: [docs/decisions.md](docs/decisions.md)
+
+## Giấy phép
+
+[MIT](LICENSE).
