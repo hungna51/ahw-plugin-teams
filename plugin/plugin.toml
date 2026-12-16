@@ -25,7 +25,7 @@ description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
 key = "kho_hoan_thanh"
 label = "Thư mục kho hoàn thành"
 kind = "text"
-description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; hoặc xuống dòng."
+description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; (nếu có nhiều kho)."
 
 [[setting]]
 key = "thu_muc_tai"

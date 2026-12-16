@@ -2,8 +2,8 @@
 //! strictly read-only listing and search of order folders across configured warehouse paths,
 //! with a row action opening the chosen folder in Explorer.
 
-use serde_json::{Map, Value, json};
-use std::io::Read;
+use crate::tab_don::{doc_stdin, lay_inputs, o_chu};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use teams_graph::parse_graph::bo_dau;
@@ -14,34 +14,6 @@ struct MucKho {
     ten: String,
     kho: String,
     duong_dan: PathBuf,
-}
-
-fn doc_stdin() -> Result<Value, String> {
-    let mut raw = String::new();
-    std::io::stdin()
-        .read_to_string(&mut raw)
-        .map_err(|e| e.to_string())?;
-    if raw.trim().is_empty() {
-        Ok(json!({}))
-    } else {
-        serde_json::from_str(&raw).map_err(|e| format!("stdin không phải JSON: {e}"))
-    }
-}
-
-fn lay_inputs(stdin: &Value) -> Map<String, Value> {
-    stdin
-        .get("inputs")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn o_chu<'a>(inputs: &'a Map<String, Value>, ten: &str) -> &'a str {
-    inputs
-        .get(ten)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
 }
 
 fn goc_kho() -> Vec<PathBuf> {
@@ -68,13 +40,12 @@ fn quet_kho(gocs: &[PathBuf]) -> (Vec<MucKho>, Vec<String>) {
         };
         let kho_str = goc.to_string_lossy().into_owned();
         for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
+            if e.file_type().is_ok_and(|ft| ft.is_dir()) {
                 let ten = e.file_name().to_string_lossy().into_owned();
                 muc.push(MucKho {
                     ten,
                     kho: kho_str.clone(),
-                    duong_dan: p,
+                    duong_dan: e.path(),
                 });
             }
         }
@@ -88,20 +59,27 @@ fn thu_muc_hop_le(muc: &Path, gocs: &[PathBuf]) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|e| format!("Không tìm thấy thư mục `{}`: {e}", muc.display()))?;
     if !target.is_dir() {
-        return Err(format!("Không phải thư mục: `{}`", target.display()));
+        return Err(format!("Không phải thư mục: `{}`", muc.display()));
     }
     for g in gocs {
         if let Ok(gc) = g.canonicalize()
             && target.starts_with(&gc)
             && target != gc
         {
-            return Ok(target);
+            // Keep the non-verbatim original path: Explorer can fall back to the default folder on `\\?\`.
+            return Ok(muc.to_path_buf());
         }
     }
     Err("Thư mục không nằm trong kho hoàn thành đã khai trong cài đặt.".into())
 }
 
 fn mo_explorer(path: &Path) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    if let Ok(log_path) = std::env::var("AHW_TEAMS_EXPLORER_LOG") {
+        std::fs::write(&log_path, path.to_string_lossy().as_bytes())
+            .map_err(|e| format!("Không ghi được log Explorer: {e}"))?;
+        return Ok(());
+    }
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = Command::new("explorer.exe");
@@ -146,7 +124,6 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             thong_bao = Some(format!("Đã mở thư mục `{}`.", checked.display()));
             o_chu(&inputs, "tim").to_string()
         }
-        [tim_arg] => (*tim_arg).to_string(),
         _ => return Err("usage: teams-plugin tab kho [mo]".into()),
     };
 

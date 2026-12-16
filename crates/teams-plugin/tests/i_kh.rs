@@ -111,3 +111,87 @@ fn i_gd_07_warehouse_tab_searches_two_roots_matches_12_and_stays_read_only() {
         "AB-120"
     );
 }
+
+fn run_tab_raw(
+    rig: &Rig,
+    kho_env: &str,
+    args: &[&str],
+    stdin_json: &Value,
+    extra_env: &[(&str, &str)],
+) -> std::process::Output {
+    let mut cmd = rig.command();
+    cmd.args(args)
+        .env("AHW_SETTING_KHO_HOAN_THANH", kho_env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin_json.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn i_gd_07b_warehouse_mo_checks_containment_keeps_non_verbatim_path_and_rejects_cli_tim() {
+    let rig = Rig::new();
+    let kho1 = rig.dir.path().join("kho1");
+    let don_dir = kho1.join("AB-120");
+    let outside = rig.dir.path().join("outside");
+    fs::create_dir_all(&don_dir).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let kho_env = kho1.to_string_lossy().into_owned();
+    let log_file = rig.dir.path().join("explorer.log");
+
+    // Positional tim argument must be rejected (stdin-only rule).
+    let cli_tim = run_tab_raw(&rig, &kho_env, &["tab", "kho", "12"], &json!({}), &[]);
+    assert!(!cli_tim.status.success());
+
+    // Opening a valid order subfolder passes non-verbatim path (no `\\?\`) to Explorer.
+    let valid_out = run_tab_raw(
+        &rig,
+        &kho_env,
+        &["tab", "kho", "mo"],
+        &json!({"row": don_dir.to_string_lossy()}),
+        &[("AHW_TEAMS_EXPLORER_LOG", log_file.to_str().unwrap())],
+    );
+    assert!(
+        valid_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&valid_out.stderr)
+    );
+    let opened = fs::read_to_string(&log_file).unwrap();
+    assert!(
+        !opened.starts_with(r"\\?\"),
+        "must not pass Windows verbatim prefix to Explorer: {opened}"
+    );
+    assert_eq!(
+        std::path::Path::new(&opened),
+        don_dir.as_path(),
+        "opened path mismatch"
+    );
+
+    // Opening outside folder or root folder itself must be rejected before invoking Explorer.
+    let _ = fs::remove_file(&log_file);
+    for bad in [outside.as_path(), kho1.as_path()] {
+        let out = run_tab_raw(
+            &rig,
+            &kho_env,
+            &["tab", "kho", "mo"],
+            &json!({"row": bad.to_string_lossy()}),
+            &[("AHW_TEAMS_EXPLORER_LOG", log_file.to_str().unwrap())],
+        );
+        assert!(
+            !out.status.success(),
+            "expected containment error for {}",
+            bad.display()
+        );
+        assert!(!log_file.exists(), "must not invoke Explorer on {bad:?}");
+    }
+}
