@@ -1,43 +1,15 @@
 //! Setup tab (`tab thiet-lap`, P15, specs/plugin-teams.md GD8): manages order sources
 //! by picking Teams groups, channels, SharePoint lists, and mapping column roles.
 
-use serde_json::{Map, Value, json};
+use crate::tab_don::{doc_stdin, lay_inputs, o_chu};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::Read;
 use teams_graph::cau_hinh::CauHinh;
 use teams_graph::don::DanhSachSite;
 use teams_graph::graph_client::GraphClient;
 use teams_graph::models::CotList;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
 use teams_graph::tai_khoan::{SoTaiKhoan, kho_token, thu_muc_du_lieu};
-
-fn doc_stdin() -> Result<Value, String> {
-    let mut raw = String::new();
-    std::io::stdin()
-        .read_to_string(&mut raw)
-        .map_err(|e| e.to_string())?;
-    if raw.trim().is_empty() {
-        Ok(json!({}))
-    } else {
-        serde_json::from_str(&raw).map_err(|e| format!("stdin không phải JSON: {e}"))
-    }
-}
-
-fn lay_inputs(stdin: &Value) -> Map<String, Value> {
-    stdin
-        .get("inputs")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn o_chu<'a>(inputs: &'a Map<String, Value>, ten: &str) -> &'a str {
-    inputs
-        .get(ten)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-}
 
 fn chon_tai_khoan(so: &SoTaiKhoan) -> Option<teams_graph::tai_khoan::TaiKhoan> {
     let nhan = so
@@ -62,6 +34,7 @@ fn tom_tat_vai(n: &Nguon) -> String {
 
 struct ViewThietLap<'a> {
     so_nguon: &'a SoNguon,
+    tk_nhan: Option<&'a str>,
     nhom_ds: &'a [(String, String)],
     nhom_chon: &'a str,
     kenh_ds: &'a [(String, String)],
@@ -74,6 +47,7 @@ struct ViewThietLap<'a> {
 
 fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
     let so_nguon = v.so_nguon;
+    let tk_nhan = v.tk_nhan;
     let nhom_ds = v.nhom_ds;
     let nhom_chon = v.nhom_chon;
     let kenh_ds = v.kenh_ds;
@@ -95,7 +69,11 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
 
     let mut sections = Vec::new();
 
-    let mut chao = format!("Đã khai {} nguồn đơn.", so_nguon.nguon.len());
+    let tk_hien = tk_nhan.unwrap_or("(chưa đăng nhập)");
+    let mut chao = format!(
+        "Đã khai {} nguồn đơn · Tài khoản: `{tk_hien}`.",
+        so_nguon.nguon.len()
+    );
     if let Some(tb) = thong_bao {
         chao.push('\n');
         chao.push_str(tb);
@@ -169,7 +147,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
         "rows": nguon_rows,
         "row_action": {
             "command": ["teams-plugin.exe", "tab", "thiet-lap", "chon-nguon"],
-            "timeout_s": 60
+            "timeout_s": 30
         }
     });
 
@@ -195,7 +173,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
             }
             ds
         };
-        let role_inputs: Vec<Value> = Vai::TAT_CA
+        let vai_inputs: Vec<Value> = Vai::TAT_CA
             .into_iter()
             .map(|v| {
                 let cur = active.vai.get(&v).map(String::as_str);
@@ -208,19 +186,11 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
                 })
             })
             .collect();
-        let mut vai_inputs = vec![json!({
-            "name": "nguon",
-            "label": "Nguồn",
-            "kind": "choice",
-            "choices": nguon_choices,
-            "default": active.ten
-        })];
-        vai_inputs.extend(role_inputs);
 
         sec_bang["actions"] = json!([
             {
-                "label": "Gán vai cột",
-                "command": ["teams-plugin.exe", "tab", "thiet-lap", "gan-vai"],
+                "label": format!("Gán vai cột ({})", active.ten),
+                "command": ["teams-plugin.exe", "tab", "thiet-lap", "gan-vai", active.ten],
                 "timeout_s": 60,
                 "inputs": vai_inputs
             },
@@ -293,6 +263,14 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
                 return Err("Hãy chọn đủ nhóm, kênh và danh sách.".into());
             }
             chon_nhom_id = nhom.to_string();
+            let channels = rt
+                .block_on(gc_ref.kenh_cua_nhom(nhom))
+                .map_err(|e| e.msg())?;
+            if !channels.iter().any(|(id, _)| id == kenh) {
+                return Err(format!(
+                    "Kênh `{kenh}` không thuộc nhóm `{nhom}`. Hãy bấm Đổi nhóm trước khi thêm nguồn."
+                ));
+            }
             let lists = rt
                 .block_on(gc_ref.danh_sach_cua_nhom(nhom))
                 .map_err(|e| e.msg())?;
@@ -315,17 +293,33 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             chon_nguon_ten = ten.to_string();
             Some(format!("Đã thêm nguồn `{ten}`."))
         }
-        ["gan-vai"] => {
-            let ten = o_chu(&inputs, "nguon");
+        ["gan-vai"] | ["gan-vai", _] => {
+            let ten_str = if args.len() == 2 {
+                args[1]
+            } else {
+                o_chu(&inputs, "nguon")
+            };
+            let target = so_nguon.tim(ten_str)?.clone();
+            let gc_ref = gc
+                .as_ref()
+                .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản trước.")?;
+            let ds_cot = rt
+                .block_on(gc_ref.cot_cua_list(&target.site_id, &target.list_id))
+                .map_err(|e| e.msg())?;
             for v in Vai::TAT_CA {
                 if let Some(val) = inputs.get(v.ten()).and_then(Value::as_str) {
                     let c = val.trim();
-                    so_nguon.gan_vai(ten, v, (!c.is_empty()).then_some(c))?;
+                    if !c.is_empty() && !ds_cot.iter().any(|col| col.ten == c) {
+                        return Err(format!(
+                            "Cột `{c}` không tồn tại trong danh sách của nguồn `{ten_str}`."
+                        ));
+                    }
+                    so_nguon.gan_vai(ten_str, v, (!c.is_empty()).then_some(c))?;
                 }
             }
             so_nguon.ghi(&data_dir)?;
-            chon_nguon_ten = ten.to_string();
-            Some(format!("Đã cập nhật vai cột cho `{ten}`."))
+            chon_nguon_ten = ten_str.to_string();
+            Some(format!("Đã cập nhật vai cột cho `{ten_str}`."))
         }
         ["doi-ten"] => {
             let cu = o_chu(&inputs, "cu");
@@ -349,7 +343,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         }
     };
 
-    let mut loi_graph: Option<String> = None;
+    let mut errs: Vec<String> = Vec::new();
     let mut nhom_ds = Vec::new();
     let mut kenh_ds = Vec::new();
     let mut list_ds = Vec::new();
@@ -363,7 +357,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     if let Some(gc_ref) = &gc {
         match rt.block_on(gc_ref.nhom_cua_toi()) {
             Ok(ds) => nhom_ds = ds,
-            Err(e) => loi_graph = Some(format!("Lỗi đọc danh sách nhóm: {}", e.msg())),
+            Err(e) => errs.push(format!("Lỗi đọc danh sách nhóm: {}", e.msg())),
         }
         if chon_nhom_id.is_empty()
             && let Some((id, _)) = nhom_ds.first()
@@ -371,24 +365,29 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             chon_nhom_id = id.clone();
         }
         if !chon_nhom_id.is_empty() {
-            kenh_ds = rt
-                .block_on(gc_ref.kenh_cua_nhom(&chon_nhom_id))
-                .unwrap_or_default();
-            list_ds = rt
-                .block_on(gc_ref.danh_sach_cua_nhom(&chon_nhom_id))
-                .unwrap_or_default();
+            match rt.block_on(gc_ref.kenh_cua_nhom(&chon_nhom_id)) {
+                Ok(ds) => kenh_ds = ds,
+                Err(e) => errs.push(format!("Lỗi đọc danh sách kênh: {}", e.msg())),
+            }
+            match rt.block_on(gc_ref.danh_sach_cua_nhom(&chon_nhom_id)) {
+                Ok(ds) => list_ds = ds,
+                Err(e) => errs.push(format!("Lỗi đọc danh sách đơn: {}", e.msg())),
+            }
         }
         if let Some(n) = nguon_chon {
-            cots = rt
-                .block_on(gc_ref.cot_cua_list(&n.site_id, &n.list_id))
-                .unwrap_or_default();
+            match rt.block_on(gc_ref.cot_cua_list(&n.site_id, &n.list_id)) {
+                Ok(ds) => cots = ds,
+                Err(e) => errs.push(format!("Lỗi đọc cột của `{}`: {}", n.ten, e.msg())),
+            }
         }
     } else {
-        loi_graph = Some("Chưa có tài khoản đăng nhập. Hãy mở tab Tài khoản để đăng nhập.".into());
+        errs.push("Chưa có tài khoản đăng nhập. Hãy mở tab Tài khoản để đăng nhập.".into());
     }
+    let loi_graph = (!errs.is_empty()).then(|| errs.join("\n"));
 
     Ok(dung_man_hinh(&ViewThietLap {
         so_nguon: &so_nguon,
+        tk_nhan: gc.as_ref().map(|g| g.tai_khoan().nhan.as_str()),
         nhom_ds: &nhom_ds,
         nhom_chon: &chon_nhom_id,
         kenh_ds: &kenh_ds,

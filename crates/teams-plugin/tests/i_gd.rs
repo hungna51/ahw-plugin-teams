@@ -3,7 +3,7 @@
 
 mod support;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{FakeServer, MemStore, route};
 use teams_graph::cau_hinh::CauHinh;
 use teams_graph::ghi::tim_thanh_vien;
@@ -72,4 +72,666 @@ async fn i_gd_06a_four_members_and_one_ensureuser_for_a_person_new_to_the_site()
         .filter(|r| r.starts_with("POST /sites/A/_api/web/ensureuser"))
         .collect();
     assert_eq!(goi.len(), 1, "{goi:?}");
+}
+
+fn run_tab_env(
+    rig: &support::Rig,
+    sv_url: &str,
+    args: &[&str],
+    stdin_json: &Value,
+    extra_env: &[(&str, &str)],
+) -> Value {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = rig.command();
+    cmd.args(args)
+        .env("AHW_SETTING_TENANT_ID", "tenant")
+        .env("AHW_SETTING_CLIENT_ID", "client")
+        .env("AHW_TEAMS_LOGIN_URL", sv_url)
+        .env("AHW_TEAMS_GRAPH_URL", sv_url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin_json.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("SECRET-TOKEN"),
+        "token leaked in stdout: {stdout}"
+    );
+    serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("bad json {e}: {stdout}"))
+}
+
+fn run_tab(rig: &support::Rig, sv_url: &str, args: &[&str], stdin_json: &Value) -> Value {
+    run_tab_env(rig, sv_url, args, stdin_json, &[])
+}
+
+fn cmd_of_action<'a>(screen: &'a Value, label: &str) -> Vec<&'a str> {
+    let mut all_actions: Vec<&Value> = Vec::new();
+    if let Some(arr) = screen["actions"].as_array() {
+        all_actions.extend(arr);
+    }
+    if let Some(secs) = screen["sections"].as_array() {
+        for s in secs {
+            if let Some(arr) = s["actions"].as_array() {
+                all_actions.extend(arr);
+            }
+        }
+    }
+    let act = all_actions
+        .into_iter()
+        .find(|a| a["label"].as_str() == Some(label))
+        .unwrap_or_else(|| panic!("action `{label}` not found in {screen}"));
+    act["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1) // skip exe name (`teams-plugin.exe`)
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn detail_routes(token: support::Route) -> Vec<support::Route> {
+    let mut rs = support::hanh_dong::routes(token);
+    let members = json!({"value": [
+        {"displayName": "Nguyễn Văn A", "userId": "u1", "email": "n1@example.com"},
+        {"displayName": "Trần Thị B", "userId": "u2", "email": "n2@example.com"}
+    ]});
+    rs.insert(
+        1,
+        route("GET /v1.0/teams/g1/channels/k1/members", "200 OK", members),
+    );
+    rs
+}
+
+#[test]
+fn i_gd_01a_orders_tab_filters_by_role_and_code_with_clickable_rows() {
+    let mut items = Vec::new();
+    for n in 1..=30usize {
+        let mut it = support::hanh_dong::item(n);
+        let code = if (11..=20).contains(&n) {
+            format!("CD-{n}")
+        } else {
+            format!("AB-{n}")
+        };
+        let st = if n <= 20 { "X" } else { "Y" };
+        it["fields"]["Title"] = json!(code);
+        it["fields"]["TT"] = json!(st);
+        items.push(it);
+    }
+    let mut rs = vec![
+        support::hanh_dong::token_ok(),
+        support::hanh_dong::raw(
+            "GET /v1.0/sites/s1/lists/l1/columns",
+            support::hanh_dong::COT,
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/uil/items/15",
+            "200 OK",
+            json!({"id": "15", "fields": {"Title": "Nguyễn Văn A"}}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/uil/items/16",
+            "200 OK",
+            json!({"id": "16", "fields": {"Title": "Trần Thị B"}}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/l1/items",
+            "200 OK",
+            json!({"value": items}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists?",
+            "200 OK",
+            json!({"value": [{"id": "l1", "webUrl": "{URL}/sites/A/Lists/B"}, {"id": "uil", "webUrl": "{URL}/sites/A/_catalogs/users"}]}),
+        ),
+    ];
+    let sv = FakeServer::start(std::mem::take(&mut rs));
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+
+    let out = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "don"],
+        &json!({
+            "inputs": {
+                "nguon": "N1",
+                "tai_khoan": "Nguoi",
+                "trang_thai": "X",
+                "tim": "AB"
+            }
+        }),
+    );
+    let sections = out["sections"].as_array().expect("sections array");
+    let tbl = sections
+        .iter()
+        .find(|s| s["view"] == "table")
+        .expect("table section");
+    let rows = tbl["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 10, "expected 10 matching rows: {rows:?}");
+    for (idx, row) in rows.iter().enumerate() {
+        let id = row["id"].as_str().expect("row id");
+        assert_eq!(id, (idx + 1).to_string());
+        let joined = row["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("AB-") && joined.contains("X"), "{joined}");
+    }
+    let row_cmd = tbl["row_action"]["command"]
+        .as_array()
+        .expect("row_action command");
+    let cmd_str: Vec<&str> = row_cmd.iter().filter_map(|v| v.as_str()).collect();
+    assert!(
+        cmd_str.contains(&"chi-tiet") && cmd_str.contains(&"Nguoi"),
+        "row_action must pass selected account & detail subcommand: {cmd_str:?}"
+    );
+    let reqs = sv.requests();
+    assert!(
+        reqs.iter()
+            .any(|r| r.starts_with("POST /tenant/oauth2/v2.0/token")
+                && r.contains(support::TOKEN_NGUOI)),
+        "expected selected account Nguoi token in requests: {reqs:?}"
+    );
+}
+
+#[test]
+fn i_gd_01b_orders_tab_caps_at_500_rows_and_asks_to_filter() {
+    let page1: Vec<Value> = (1..=350).map(support::hanh_dong::item).collect();
+    let page2: Vec<Value> = (351..=700).map(support::hanh_dong::item).collect();
+    let sv = FakeServer::start(vec![
+        support::hanh_dong::token_ok(),
+        support::hanh_dong::raw(
+            "GET /v1.0/sites/s1/lists/l1/columns",
+            support::hanh_dong::COT,
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/uil/items/15",
+            "200 OK",
+            json!({"id": "15", "fields": {"Title": "Nguyễn Văn A"}}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/uil/items/16",
+            "200 OK",
+            json!({"id": "16", "fields": {"Title": "Trần Thị B"}}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/l1/items?page=2",
+            "200 OK",
+            json!({"value": page2}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists/l1/items",
+            "200 OK",
+            json!({"value": page1, "@odata.nextLink": "{URL}/v1.0/sites/s1/lists/l1/items?page=2"}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists?",
+            "200 OK",
+            json!({"value": [{"id": "l1", "webUrl": "{URL}/sites/A/Lists/B"}, {"id": "uil", "webUrl": "{URL}/sites/A/_catalogs/users"}]}),
+        ),
+    ]);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+
+    let out = run_tab(&rig, &sv.url, &["tab", "don"], &json!({}));
+    let sections = out["sections"].as_array().expect("sections array");
+    let tbl = sections
+        .iter()
+        .find(|s| s["view"] == "table")
+        .expect("table section");
+    assert_eq!(tbl["rows"].as_array().unwrap().len(), 500);
+    let summary_text = sections
+        .iter()
+        .filter(|s| s["view"] == "text")
+        .filter_map(|s| s["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        summary_text.contains("700")
+            && summary_text.contains("500")
+            && summary_text.contains("lọc"),
+        "expected filter-more notice for 700 orders: {summary_text}"
+    );
+}
+
+#[test]
+fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    rs.insert(
+        1,
+        route(
+            "POST /sites/A/_api/web/ensureuser",
+            "200 OK",
+            json!({"Id": 15}),
+        )
+        .contains("n1@example.com"),
+    );
+    rs.insert(
+        1,
+        route(
+            "POST /sites/A/_api/web/ensureuser",
+            "200 OK",
+            json!({"Id": 16}),
+        )
+        .contains("n2@example.com"),
+    );
+    rs.insert(
+        1,
+        route(
+            "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
+            "200 OK",
+            json!({"TT": "Y"}),
+        ),
+    );
+    let mut updated = support::hanh_dong::item(7);
+    updated["fields"]["TT"] = json!("Y");
+    updated["fields"]["DK"] = json!(3);
+    updated["fields"]["HAN"] = json!("2026-12-25T00:00:00Z");
+    updated["fields"]["NLLookupId"] = json!("16");
+    updated["fields"]["NCLookupId"] = json!(["15"]);
+    // Override GET order 7 after PATCH via second route placed in reverse? No: use single updated order on reload if needed,
+    // wait: FakeServer matches first matching route! So place initial order 7 BEFORE edit or verify screen after re-fetch.
+    // To verify both PATCH payload and rendered new values cleanly, start second FakeServer or check route order:
+    // Here run detail first to get the command, then hit a FakeServer returning updated item 7 on re-read!
+    let sv1 = FakeServer::start(rs);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv1.url);
+
+    let screen = run_tab(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let edit_cmd = cmd_of_action(&screen, "Sửa đơn");
+
+    let mut rs2 = detail_routes(support::hanh_dong::token_ok());
+    rs2.insert(
+        1,
+        route(
+            "POST /sites/A/_api/web/ensureuser",
+            "200 OK",
+            json!({"Id": 15}),
+        )
+        .contains("n1@example.com"),
+    );
+    rs2.insert(
+        1,
+        route(
+            "POST /sites/A/_api/web/ensureuser",
+            "200 OK",
+            json!({"Id": 16}),
+        )
+        .contains("n2@example.com"),
+    );
+    rs2.insert(
+        1,
+        route(
+            "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
+            "200 OK",
+            json!({"TT": "Y"}),
+        ),
+    );
+    if let Some(pos) = rs2
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/items/7?")
+    {
+        rs2[pos] = route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", updated);
+    }
+    let sv2 = FakeServer::start(rs2);
+    rig.seed_sources(&sv2.url);
+
+    let after = run_tab(
+        &rig,
+        &sv2.url,
+        &edit_cmd,
+        &json!({
+            "inputs": {
+                "trang_thai": "Y",
+                "han": "2026-12-25",
+                "nguoi_lam": "Trần Thị B",
+                "nguoi_check": "Nguyễn Văn A",
+                "do_kho": "3"
+            }
+        }),
+    );
+    let patch_req = sv2
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields request");
+    assert!(patch_req.contains("\"TT\":\"Y\""), "{patch_req}");
+    assert!(patch_req.contains("\"DK\":3"), "{patch_req}");
+    assert!(patch_req.contains("\"NLLookupId\":\"16\""), "{patch_req}");
+    assert!(patch_req.contains("\"NCLookupId\":[\"15\"]"), "{patch_req}");
+
+    let serialized = after.to_string();
+    assert!(
+        serialized.contains("2026-12-25") && serialized.contains("Trần Thị B"),
+        "expected updated order values on returned screen: {serialized}"
+    );
+}
+
+#[test]
+fn i_gd_03a_order_detail_thread_renders_text_local_images_files_and_card_title() {
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    let png_bytes: &[u8] = b"PNG-FAKE-IMAGE-1";
+    let tin_goc = json!({
+        "id": "c1",
+        "messageType": "message",
+        "createdDateTime": "2026-12-15T01:00:00Z",
+        "from": {"user": {"displayName": "Trần Thị B"}},
+        "body": {"contentType": "html", "content": "<p>đơn mới <img src=\"https://graph.microsoft.com/v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img1/$value\"></p>"},
+        "attachments": [
+            {
+                "id": "card1",
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": "{\"type\":\"AdaptiveCard\",\"body\":[{\"type\":\"TextBlock\",\"text\":\"Thẻ thông tin AB-7\"}]}"
+            }
+        ]
+    });
+    if let Some(pos) = rs
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1")
+    {
+        rs[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1",
+            "200 OK",
+            tin_goc,
+        );
+    }
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img1/$value",
+            "PNG-FAKE-IMAGE-1",
+        )
+        .header("Content-Type", "image/png"),
+    );
+    let sv = FakeServer::start(rs);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+
+    let out = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let thread = out["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["view"] == "thread")
+        .expect("thread section");
+    let msgs = thread["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 3, "expected root + 2 replies: {msgs:?}");
+    let root_text = msgs[0]["text"].as_str().unwrap_or("");
+    assert!(
+        root_text.contains("đơn mới") && root_text.contains("Thẻ thông tin AB-7"),
+        "expected text + card title: {root_text}"
+    );
+    let imgs = msgs[0]["images"].as_array().expect("images array");
+    assert_eq!(imgs.len(), 1, "{imgs:?}");
+    let img_path = std::path::Path::new(imgs[0].as_str().unwrap());
+    assert!(img_path.is_absolute() && img_path.exists(), "{img_path:?}");
+    assert_eq!(std::fs::read(img_path).unwrap(), png_bytes);
+    let all_files: Vec<String> = msgs
+        .iter()
+        .filter_map(|m| m["files"].as_array())
+        .flatten()
+        .filter_map(|f| f["name"].as_str().map(String::from))
+        .collect();
+    assert!(all_files.contains(&"bv.dxf".to_string()), "{all_files:?}");
+}
+
+#[test]
+fn i_gd_03b_order_detail_sends_reply_with_tag_and_file_and_returns_updated_thread() {
+    let rig = support::Rig::new();
+    let note_path = rig.dir.path().join("ghi_chu.txt");
+    std::fs::write(&note_path, b"NOI-DUNG-TEP").unwrap();
+
+    let mut rs1 = detail_routes(support::hanh_dong::token_ok());
+    let sv1 = FakeServer::start(std::mem::take(&mut rs1));
+    rig.seed_sources(&sv1.url);
+    let screen = run_tab(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let send_cmd = cmd_of_action(&screen, "Gửi tin");
+
+    let mut rs2 = detail_routes(support::hanh_dong::token_ok());
+    rs2.insert(
+        1,
+        route(
+            "GET /v1.0/teams/g1/channels/k1/filesFolder",
+            "200 OK",
+            json!({"id": "muc1", "parentReference": {"driveId": "d1"}}),
+        ),
+    );
+    rs2.insert(
+        1,
+        route(
+            "GET /v1.0/drives/d1/items/muc1",
+            "404 Not Found",
+            json!({"error": {"code": "itemNotFound"}}),
+        ),
+    );
+    rs2.insert(
+        1,
+        route(
+            "PUT /v1.0/drives/d1/items/muc1",
+            "201 Created",
+            json!({"name": "ghi_chu.txt", "webUrl": "https://contoso.sharepoint.com/ghi_chu.txt", "eTag": "\"{00000000-0000-0000-0000-00000000000B},1\""}),
+        ),
+    );
+    rs2.insert(
+        1,
+        route(
+            "POST /v1.0/teams/g1/channels/k1/messages/c1/replies",
+            "201 Created",
+            json!({"id": "m4"}),
+        ),
+    );
+    if let Some(pos) = rs2
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1/replies")
+    {
+        rs2[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/replies",
+            "200 OK",
+            json!({"value": [
+                {"id": "m2", "messageType": "message", "createdDateTime": "2026-12-15T02:00:00Z", "from": {"user": {"displayName": "Nguyễn Văn A"}}, "body": {"contentType": "html", "content": "<p>đã nhận</p>"}, "attachments": []},
+                {"id": "m4", "messageType": "message", "createdDateTime": "2026-12-15T04:00:00Z", "from": {"user": {"displayName": "AI"}}, "body": {"contentType": "html", "content": "<p>@Trần Thị B Xong rồi</p>"}, "attachments": []}
+            ]}),
+        );
+    }
+    let sv2 = FakeServer::start(rs2);
+    rig.seed_sources(&sv2.url);
+
+    let after = run_tab(
+        &rig,
+        &sv2.url,
+        &send_cmd,
+        &json!({
+            "inputs": {
+                "noi_dung": "Xong rồi",
+                "tag": "Trần Thị B",
+                "tep": note_path.to_str().unwrap()
+            }
+        }),
+    );
+    let post_req = sv2
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("POST /v1.0/teams/g1/channels/k1/messages/c1/replies"))
+        .expect("POST reply");
+    assert!(
+        post_req.contains("Trần Thị B")
+            && post_req.contains("Xong rồi")
+            && post_req.contains("ghi_chu.txt"),
+        "{post_req}"
+    );
+    let thread = after["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["view"] == "thread")
+        .unwrap();
+    let texts: Vec<&str> = thread["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["text"].as_str())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("Xong rồi")),
+        "expected new reply in returned thread: {texts:?}"
+    );
+}
+
+#[test]
+fn i_gd_04_order_detail_downloads_and_attaches_files() {
+    let rig = support::Rig::new();
+    let dl_dir = rig.dir.path().join("downloads");
+    let new_file = rig.dir.path().join("moi.dxf");
+    std::fs::write(&new_file, b"DXF-NEW").unwrap();
+
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    rs.insert(
+        1,
+        route(
+            "POST /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles/add",
+            "200 OK",
+            json!({"FileName": "moi.dxf", "ServerRelativeUrl": "/sites/A/Lists/B/Attachments/7/moi.dxf"}),
+        ),
+    );
+    let sv = FakeServer::start(rs);
+    rig.seed_sources(&sv.url);
+
+    let screen = run_tab_env(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    let dl_cmd = cmd_of_action(&screen, "Tải tệp");
+    run_tab_env(
+        &rig,
+        &sv.url,
+        &dl_cmd,
+        &json!({"inputs": {"tep": "a.pdf"}}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    let saved = dl_dir.join("a.pdf");
+    assert!(saved.exists(), "downloaded file must exist at {saved:?}");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"PDF-BYTES-OF-A");
+
+    let attach_cmd = cmd_of_action(&screen, "Đính tệp");
+    run_tab_env(
+        &rig,
+        &sv.url,
+        &attach_cmd,
+        &json!({"inputs": {"tep": new_file.to_str().unwrap()}}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    let reqs = sv.requests();
+    assert!(
+        reqs.iter().any(|r| r
+            .starts_with("POST /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles/add")),
+        "expected SharePoint attachment upload: {reqs:?}"
+    );
+}
+
+#[test]
+fn i_gd_05_send_message_from_detail_uses_selected_account_nguoi() {
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    rs.insert(
+        1,
+        route(
+            "POST /v1.0/teams/g1/channels/k1/messages/c1/replies",
+            "201 Created",
+            json!({"id": "m5"}),
+        ),
+    );
+    let sv = FakeServer::start(rs);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+
+    let screen = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "Nguoi"],
+        &json!({"row": "7"}),
+    );
+    let send_cmd = cmd_of_action(&screen, "Gửi tin");
+    run_tab(
+        &rig,
+        &sv.url,
+        &send_cmd,
+        &json!({"inputs": {"noi_dung": "Gửi bằng Người"}}),
+    );
+    let reqs = sv.requests();
+    assert!(
+        reqs.iter()
+            .any(|r| r.starts_with("POST /tenant/oauth2/v2.0/token")
+                && r.contains(support::TOKEN_NGUOI)),
+        "expected Nguoi refresh token on detail send action: {reqs:?}"
+    );
+}
+
+#[test]
+fn i_gd_06b_denied_channel_members_reports_clear_error_while_showing_columns_thread_files() {
+    let mut rs = support::hanh_dong::routes(support::hanh_dong::token_ok());
+    rs.insert(
+        1,
+        route(
+            "GET /v1.0/teams/g1/channels/k1/members",
+            "403 Forbidden",
+            json!({"error": {"code": "Authorization_RequestDenied", "message": "Insufficient privileges"}}),
+        ),
+    );
+    let sv = FakeServer::start(rs);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+
+    let out = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let serialized = out.to_string();
+    assert!(
+        serialized.contains("AB-7"),
+        "expected order columns visible"
+    );
+    assert!(serialized.contains("đơn mới"), "expected thread visible");
+    assert!(serialized.contains("a.pdf"), "expected attachments visible");
+    assert!(
+        serialized.contains("thành viên") && serialized.contains("403"),
+        "expected clear channel-members permission error in detail screen: {serialized}"
+    );
 }

@@ -30,6 +30,10 @@ pub(crate) fn web_cua_list(list_url: &str) -> Result<(String, String), LoiTeams>
     Ok((scope_sharepoint(&host), format!("{goc}{site}")))
 }
 
+fn ma_hoa_site_id(site_id: &str) -> String {
+    urlencoding::encode(site_id).replace("%2C", ",")
+}
+
 fn scope_sharepoint(host: &str) -> String {
     format!("offline_access https://{host}/AllSites.Read")
 }
@@ -210,6 +214,23 @@ impl GraphClient {
             .map_err(|e| loi(e.to_string()))
     }
 
+    /// Downloads raw bytes from a hosted image or SharePoint URL.
+    pub async fn tai_bytes_url(&self, n: &Nguon, url: &str) -> Result<Vec<u8>, LoiTeams> {
+        let muc = url
+            .strip_prefix("https://graph.microsoft.com/v1.0")
+            .or_else(|| url.strip_prefix("HTTPS://GRAPH.MICROSOFT.COM/V1.0"))
+            .unwrap_or(url);
+        let scope = match web_cua_list(&n.list_url) {
+            Ok((sc, web)) if muc.starts_with(&web) => sc,
+            _ => SCOPE_CHAT_DOC.to_string(),
+        };
+        let res = self.gui(YeuCau::get(muc).scope(&scope)).await?;
+        res.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| loi(e.to_string()))
+    }
+
     /// The order's thread, oldest message first.
     // shortcut: the thread is found only through the order's conversation column, in the
     // source's team. Add the search and channel-scan fallbacks when an order lacks the column.
@@ -276,7 +297,7 @@ impl GraphClient {
         let lists_js = self
             .get_json(YeuCau::get(&format!(
                 "/sites/{}/lists?$select=id,displayName,webUrl,system&$top=999",
-                urlencoding::encode(&site_id)
+                ma_hoa_site_id(&site_id)
             )))
             .await?;
         let lists_v: Value = serde_json::from_str(&lists_js).map_err(|e| loi(e.to_string()))?;
@@ -311,7 +332,7 @@ impl GraphClient {
         let js = self
             .get_json(YeuCau::get(&format!(
                 "/sites/{}/lists/{}/columns",
-                urlencoding::encode(site_id),
+                ma_hoa_site_id(site_id),
                 urlencoding::encode(list_id)
             )))
             .await?;
