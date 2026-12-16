@@ -8,6 +8,7 @@ mod tab_chi_tiet;
 mod tab_don;
 mod tab_kho;
 mod tab_tai_khoan;
+mod tab_thiet_lap;
 
 use hanh_dong::Che;
 use serde_json::Value;
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
         ["tab", "kho", rest @ ..] => tab_kho::chay(rest),
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
+        ["tab", "thiet-lap", rest @ ..] => tab_thiet_lap::chay(rest),
         ["tab", "tai-khoan", lenh @ ..] => tab_tai_khoan::chay(lenh),
         ["login", lenh @ ..] => {
             dang_nhap::chay(lenh).map(|chu| serde_json::json!({ "view": "text", "text": chu }))

@@ -186,6 +186,11 @@ title = "Tài khoản"
 command = ["teams-plugin.exe", "tab", "tai-khoan"]
 
 [[tab]]
+name = "thiet-lap"
+title = "Thiết lập"
+command = ["teams-plugin.exe", "tab", "thiet-lap"]
+
+[[tab]]
 name = "kho"
 title = "Kho hoàn thành"
 command = ["teams-plugin.exe", "tab", "kho"]
