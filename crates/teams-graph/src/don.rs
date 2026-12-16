@@ -4,7 +4,7 @@ use crate::chat::{doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
 use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use crate::models::{CotList, DonTeams, LoiTeams, TepDinhKem, ThoList, TinNhan};
 use crate::nguon::Nguon;
-use crate::parse_graph::{doc_cot, doc_toan_bo, id_nguoi_can, tim_list_nguoi};
+use crate::parse_graph::{doc_cot, doc_danh_sach, doc_toan_bo, id_nguoi_can, tim_list_nguoi};
 use serde_json::Value;
 
 const NOMETADATA: &str = "application/json;odata=nometadata";
@@ -32,6 +32,15 @@ pub(crate) fn web_cua_list(list_url: &str) -> Result<(String, String), LoiTeams>
 
 fn scope_sharepoint(host: &str) -> String {
     format!("offline_access https://{host}/AllSites.Read")
+}
+
+/// A SharePoint list inside a team's root site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DanhSachSite {
+    pub site_id: String,
+    pub list_id: String,
+    pub ten: String,
+    pub web_url: String,
 }
 
 /// The columns of a source's list and its orders.
@@ -232,6 +241,81 @@ impl GraphClient {
         }
         tin.sort_by_key(|t| t.luc);
         Ok(tin)
+    }
+
+    pub async fn nhom_cua_toi(&self) -> Result<Vec<(String, String)>, LoiTeams> {
+        let js = self
+            .get_json(YeuCau::get("/me/joinedTeams?$select=id,displayName"))
+            .await?;
+        Ok(doc_danh_sach(&js))
+    }
+
+    pub async fn kenh_cua_nhom(&self, nhom_id: &str) -> Result<Vec<(String, String)>, LoiTeams> {
+        let js = self
+            .get_json(YeuCau::get(&format!(
+                "/teams/{}/channels?$select=id,displayName",
+                urlencoding::encode(nhom_id)
+            )))
+            .await?;
+        Ok(doc_danh_sach(&js))
+    }
+
+    pub async fn danh_sach_cua_nhom(&self, nhom_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {
+        let site_js = self
+            .get_json(YeuCau::get(&format!(
+                "/groups/{}/sites/root?$select=id",
+                urlencoding::encode(nhom_id)
+            )))
+            .await?;
+        let site_v: Value = serde_json::from_str(&site_js).map_err(|e| loi(e.to_string()))?;
+        let site_id = site_v["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| loi("Không lấy được site gốc của nhóm."))?
+            .to_string();
+        let lists_js = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{}/lists?$select=id,displayName,webUrl,system&$top=999",
+                urlencoding::encode(&site_id)
+            )))
+            .await?;
+        let lists_v: Value = serde_json::from_str(&lists_js).map_err(|e| loi(e.to_string()))?;
+        let ds = lists_v["value"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l.get("system").is_none_or(Value::is_null))
+            .filter_map(|l| {
+                let list_id = l["id"].as_str()?.to_string();
+                let web_url = l["webUrl"].as_str().unwrap_or("").to_string();
+                if web_url.to_ascii_lowercase().ends_with("/_catalogs/users") {
+                    return None;
+                }
+                let ten = l["displayName"].as_str().unwrap_or(&list_id).to_string();
+                Some(DanhSachSite {
+                    site_id: site_id.clone(),
+                    list_id,
+                    ten,
+                    web_url,
+                })
+            })
+            .collect();
+        Ok(ds)
+    }
+
+    pub async fn cot_cua_list(
+        &self,
+        site_id: &str,
+        list_id: &str,
+    ) -> Result<Vec<CotList>, LoiTeams> {
+        let js = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{}/lists/{}/columns",
+                urlencoding::encode(site_id),
+                urlencoding::encode(list_id)
+            )))
+            .await?;
+        Ok(doc_cot(&js))
     }
 }
 
