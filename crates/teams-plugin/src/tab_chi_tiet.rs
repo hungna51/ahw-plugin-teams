@@ -478,7 +478,7 @@ async fn thuc_hien_hanh_dong(
                 .map_err(|e| e.msg())?;
             let tep = ds
                 .into_iter()
-                .find(|t| t.duong_dan == chon || t.ten == chon)
+                .find(|t| t.duong_dan == chon)
                 .ok_or_else(|| format!("Không tìm thấy tệp `{chon}` trên đơn."))?;
             let bytes = rt_gc.tai_tep(nguon, &tep).await.map_err(|e| e.msg())?;
             let dich_dir = thu_muc_tai(data_dir);
