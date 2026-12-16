@@ -201,6 +201,23 @@ impl GraphClient {
             .map_err(|e| loi(e.to_string()))
     }
 
+    /// Downloads raw bytes from a hosted image or SharePoint URL.
+    pub async fn tai_bytes_url(&self, n: &Nguon, url: &str) -> Result<Vec<u8>, LoiTeams> {
+        let muc = url
+            .strip_prefix("https://graph.microsoft.com/v1.0")
+            .or_else(|| url.strip_prefix("HTTPS://GRAPH.MICROSOFT.COM/V1.0"))
+            .unwrap_or(url);
+        let scope = match web_cua_list(&n.list_url) {
+            Ok((sc, web)) if muc.starts_with(&web) => sc,
+            _ => SCOPE_CHAT_DOC.to_string(),
+        };
+        let res = self.gui(YeuCau::get(muc).scope(&scope)).await?;
+        res.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| loi(e.to_string()))
+    }
+
     /// The order's thread, oldest message first.
     // shortcut: the thread is found only through the order's conversation column, in the
     // source's team. Add the search and channel-scan fallbacks when an order lacks the column.
