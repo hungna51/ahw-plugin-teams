@@ -170,6 +170,11 @@ outputs = [{ name = "out", type = "json" }]
 config = { tai_khoan = "", chu_ky_giay = 60 }
 
 [[tab]]
+name = "don"
+title = "Đơn"
+command = ["teams-plugin.exe", "tab", "don"]
+
+[[tab]]
 name = "kho"
-label = "Kho hoàn thành"
+title = "Kho hoàn thành"
 command = ["teams-plugin.exe", "tab", "kho"]
