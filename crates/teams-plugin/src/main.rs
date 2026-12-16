@@ -6,8 +6,8 @@ mod hanh_dong;
 mod nghe;
 mod tab_chi_tiet;
 mod tab_don;
-mod tab_tai_khoan;
 mod tab_kho;
+mod tab_tai_khoan;
 
 use hanh_dong::Che;
 use serde_json::Value;
