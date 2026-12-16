@@ -4,6 +4,7 @@ mod dang_nhap;
 mod ghi;
 mod hanh_dong;
 mod nghe;
+mod tab_chi_tiet;
 mod tab_don;
 
 use hanh_dong::Che;
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
         ["block", ten] => return hanh_dong::chay(Che::Khoi, ten),
         ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
+        ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
         ["tab", "tai-khoan", lenh @ ..] => {
             tai_khoan(lenh).map(|chu| serde_json::json!({ "view": "text", "text": chu }))
         }
