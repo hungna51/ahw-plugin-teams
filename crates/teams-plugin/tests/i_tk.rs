@@ -89,6 +89,31 @@ fn i_tk_05_token_never_leaves_the_store() {
             );
         }
     }
+    let stdin_cmds: [(&[&str], Value); 5] = [
+        (
+            &["tab", "tai-khoan", "them"],
+            json!({"inputs": {"nhan": "AI"}}),
+        ),
+        (
+            &["tab", "tai-khoan", "them"],
+            json!({"inputs": {"nhan": "Moi"}}),
+        ),
+        (
+            &["tab", "tai-khoan", "doi-nhan"],
+            json!({"inputs": {"cu": "Nguoi", "moi": "Hung", "xac_nhan": "Chưa xác nhận"}}),
+        ),
+        (
+            &["tab", "tai-khoan", "doi-nhan"],
+            json!({"inputs": {"cu": "Nguoi", "moi": "Hung", "xac_nhan": "Đồng ý đổi"}}),
+        ),
+        (
+            &["tab", "tai-khoan", "dang-nhap-lai"],
+            json!({"inputs": {"nhan": "AI"}}),
+        ),
+    ];
+    for (c, stdin_val) in stdin_cmds {
+        run_tab(&rig, c, &stdin_val);
+    }
     let mut files = Vec::new();
     files_under(rig.dir.path(), &mut files);
     for f in files.iter().filter(|f| **f != rig.tokens()) {
@@ -173,6 +198,8 @@ fn i_tk_01_accounts_tab_lists_two_accounts_with_valid_and_broken_token_status() 
     assert_eq!(rows.len(), 2, "{rows:?}");
     let row_ai = rows.iter().find(|r| r[0] == "AI").expect("AI row");
     let row_ng = rows.iter().find(|r| r[0] == "Nguoi").expect("Nguoi row");
+    assert_eq!(row_ai[1], "Tài khoản AI");
+    assert_eq!(row_ng[1], "Nguyễn Văn A");
     assert_eq!(row_ai[2], "ai@example.com");
     assert_eq!(row_ng[2], "a@example.com");
     assert!(
@@ -280,4 +307,117 @@ fn i_tk_09_rename_label_warns_before_confirm_and_switches_after_confirm() {
         err.contains("Hung") && err.contains("Nguoi"),
         "WF1 after rename must name old & new labels: {err}"
     );
+
+    let use_new = run_tab(
+        &rig,
+        &["tab", "tai-khoan", "mac-dinh", "workflow"],
+        &json!({"inputs": {"nhan": "Hung"}}),
+    );
+    assert!(
+        use_new.status.success(),
+        "{}",
+        String::from_utf8_lossy(&use_new.stderr)
+    );
+    assert_eq!(rig.accounts()["mac_dinh_workflow"], "Hung");
+}
+
+#[test]
+fn i_tk_01b_revoked_refresh_token_shows_relogin_status_and_action() {
+    let sv = support::FakeServer::start(vec![support::route(
+        "POST /tenant/oauth2/v2.0/token",
+        "400 Bad Request",
+        json!({"error": "invalid_grant", "error_description": "revoked"}),
+    )]);
+    let rig = Rig::new();
+    let mut cmd = rig.command();
+    cmd.args(["tab", "tai-khoan"])
+        .env("AHW_SETTING_TENANT_ID", "tenant")
+        .env("AHW_SETTING_CLIENT_ID", "client")
+        .env("AHW_TEAMS_LOGIN_URL", &sv.url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"{}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let screen: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let tbl = screen["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["view"] == "table")
+        .unwrap();
+    for row in tbl["rows"].as_array().unwrap() {
+        assert!(
+            row[3].as_str().unwrap().contains("Cần đăng nhập lại"),
+            "revoked token must not stay signed-in: {row:?}"
+        );
+    }
+    let actions = tbl["actions"].as_array().unwrap();
+    assert!(
+        actions.iter().any(|a| a["label"] == "Đăng nhập lại"),
+        "expected relogin action: {actions:?}"
+    );
+}
+
+#[test]
+fn i_tk_03_them_validates_config_duplicates_and_returns_without_pipe_hang() {
+    let rig = Rig::new();
+    let dup = run_tab(
+        &rig,
+        &["tab", "tai-khoan", "them"],
+        &json!({"inputs": {"nhan": "AI"}}),
+    );
+    assert!(!dup.status.success());
+    assert!(String::from_utf8_lossy(&dup.stderr).contains("đã được dùng"));
+
+    let no_cfg = run_tab(
+        &rig,
+        &["tab", "tai-khoan", "them"],
+        &json!({"inputs": {"nhan": "Moi"}}),
+    );
+    assert!(!no_cfg.status.success());
+    assert!(String::from_utf8_lossy(&no_cfg.stderr).contains("tenant_id"));
+
+    let sv_auth = support::FakeServer::start(vec![support::route(
+        "POST /tenant/oauth2/v2.0/token",
+        "200 OK",
+        json!({"access_token": "ACC", "refresh_token": "R2", "expires_in": 3600}),
+    )]);
+    let started = std::time::Instant::now();
+    let mut cmd = rig.command();
+    cmd.args(["tab", "tai-khoan", "them"])
+        .env("AHW_SETTING_TENANT_ID", "tenant")
+        .env("AHW_SETTING_CLIENT_ID", "client")
+        .env("AHW_TEAMS_LOGIN_URL", &sv_auth.url)
+        .env("AHW_TEAMS_NO_BROWSER", "1")
+        .env("AHW_TEAMS_LOGIN_TIMEOUT_MS", "6000")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"inputs":{"nhan":"Moi"}}"#)
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(3000),
+        "them blocked on login pipe inheritance ({elapsed:?})"
+    );
+    let screen: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(screen.to_string().contains("Đã mở trình duyệt"));
 }

@@ -1,59 +1,112 @@
 //! Accounts tab (`tab tai-khoan`, P14, specs/plugin-teams.md TK1, TK2, TK7–TK10).
 
-use serde_json::{Map, Value, json};
-use std::io::Read;
+use crate::tab_don::{doc_stdin, lay_inputs, o_chu};
+use serde_json::{Value, json};
 use std::process::{Command, Stdio};
-use teams_graph::tai_khoan::{MacDinh, SoTaiKhoan, TokenStore, kho_token, thu_muc_du_lieu};
+use std::time::Duration;
+use teams_graph::cau_hinh::CauHinh;
+use teams_graph::tai_khoan::{
+    LoiToken, MacDinh, SoTaiKhoan, TokenStore, doi_token, kho_token, thu_muc_du_lieu,
+};
 
-fn doc_stdin() -> Result<Value, String> {
-    let mut raw = String::new();
-    std::io::stdin()
-        .read_to_string(&mut raw)
-        .map_err(|e| e.to_string())?;
-    if raw.trim().is_empty() {
-        Ok(json!({}))
-    } else {
-        serde_json::from_str(&raw).map_err(|e| format!("stdin không phải JSON: {e}"))
-    }
-}
+#[cfg(windows)]
+fn khoi_chay_dang_nhap(nhan: &str, lai: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn lay_inputs(stdin: &Value) -> Map<String, Value> {
-    stdin
-        .get("inputs")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn o_chu<'a>(inputs: &'a Map<String, Value>, ten: &str) -> &'a str {
-    inputs
-        .get(ten)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-}
-
-fn khoi_chay_dang_nhap(nhan: &str) -> Result<(), String> {
+    CauHinh::tu_moi_truong()?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Command::new(exe)
-        .args(["login", "--label", nhan])
+    let flag = if lai { "--lai-env" } else { "--label-env" };
+    // UseShellExecute=true uses ShellExecuteExW, which does not inherit AHW's stdout/stderr pipes.
+    let script = "\
+$p = New-Object System.Diagnostics.ProcessStartInfo; \
+$p.FileName = $env:AHW_TEAMS_LOGIN_EXE; \
+$p.Arguments = ('login ' + $env:AHW_TEAMS_LOGIN_FLAG); \
+$p.UseShellExecute = $true; \
+$p.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden; \
+[System.Diagnostics.Process]::Start($p) | Out-Null";
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("AHW_TEAMS_LOGIN_EXE", &exe)
+        .env("AHW_TEAMS_LOGIN_FLAG", flag)
+        .env("AHW_TEAMS_LOGIN_LABEL", nhan)
+        .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Không mở được trình đăng nhập: {e}"))?;
+    if !status.success() {
+        return Err("Không mở được trình đăng nhập.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn khoi_chay_dang_nhap(nhan: &str, lai: bool) -> Result<(), String> {
+    use std::io::Write;
+    CauHinh::tu_moi_truong()?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let flag = if lai { "--lai-stdin" } else { "--label-stdin" };
+    let mut child = Command::new(exe)
+        .args(["login", flag])
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Không mở được trình đăng nhập: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(nhan.as_bytes())
+            .map_err(|e| format!("Không truyền được nhãn đăng nhập: {e}"))?;
+    }
     Ok(())
 }
 
+fn kiem_tra_trang_thai(
+    t_id: &str,
+    kho: &dyn TokenStore,
+    cau_hinh: Option<&CauHinh>,
+    http_rt: Option<&(teams_graph::reqwest::Client, tokio::runtime::Runtime)>,
+) -> &'static str {
+    let has_tok = matches!(kho.doc(t_id), Ok(Some(tok)) if !tok.trim().is_empty());
+    if !has_tok {
+        return "Cần đăng nhập lại";
+    }
+    let (Some(cfg), Some((http, rt))) = (cau_hinh, http_rt) else {
+        return "Đang đăng nhập";
+    };
+    match rt.block_on(doi_token(
+        http,
+        &cfg.ung_dung(),
+        "offline_access User.Read",
+        kho,
+        t_id,
+    )) {
+        Ok(_) => "Đang đăng nhập",
+        Err(LoiToken::CanDangNhapLai) => "Cần đăng nhập lại",
+        Err(LoiToken::Khac(_)) => "Đang đăng nhập (chưa kiểm tra được)",
+    }
+}
+
 fn dung_man_hinh(so: &SoTaiKhoan, kho: &dyn TokenStore, thong_bao: Option<&str>) -> Value {
+    let cau_hinh = CauHinh::tu_moi_truong().ok();
+    let http_rt = cau_hinh.as_ref().and_then(|_| {
+        let http = teams_graph::reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .ok()?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        Some((http, rt))
+    });
     let rows: Vec<Value> = so
         .tai_khoan
         .iter()
         .map(|t| {
-            let trang_thai = match kho.doc(&t.id) {
-                Ok(Some(tok)) if !tok.trim().is_empty() => "Đang đăng nhập",
-                _ => "Cần đăng nhập lại",
-            };
+            let trang_thai = kiem_tra_trang_thai(&t.id, kho, cau_hinh.as_ref(), http_rt.as_ref());
             json!([t.nhan, t.ten, t.email, trang_thai])
         })
         .collect();
@@ -104,6 +157,14 @@ fn dung_man_hinh(so: &SoTaiKhoan, kho: &dyn TokenStore, thong_bao: Option<&str>)
             "timeout_s": 30,
             "inputs": [
                 { "name": "nhan", "label": "Tài khoản AI", "kind": "choice", "choices": nhan_ds, "default": ai }
+            ]
+        }));
+        quan_ly_actions.push(json!({
+            "label": "Đăng nhập lại",
+            "command": ["teams-plugin.exe", "tab", "tai-khoan", "dang-nhap-lai"],
+            "timeout_s": 30,
+            "inputs": [
+                { "name": "nhan", "label": "Tài khoản", "kind": "choice", "choices": nhan_ds, "default": so.tai_khoan[0].nhan }
             ]
         }));
         quan_ly_actions.push(json!({
@@ -175,9 +236,17 @@ pub fn chay(lenh: &[&str]) -> Result<Value, String> {
             if so.tai_khoan.iter().any(|t| t.nhan == nhan) {
                 return Err(format!("Nhãn `{nhan}` đã được dùng"));
             }
-            khoi_chay_dang_nhap(nhan)?;
+            khoi_chay_dang_nhap(nhan, false)?;
             Some(format!(
                 "Đã mở trình duyệt đăng nhập cho `{nhan}`. Đăng nhập xong hãy bấm Làm mới."
+            ))
+        }
+        ["dang-nhap-lai"] => {
+            let nhan = o_chu(&inputs, "nhan");
+            so.tim(nhan)?;
+            khoi_chay_dang_nhap(nhan, true)?;
+            Some(format!(
+                "Đã mở trình duyệt đăng nhập lại cho `{nhan}`. Đăng nhập xong hãy bấm Làm mới."
             ))
         }
         ["dang-xuat"] => {
