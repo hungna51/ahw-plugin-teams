@@ -1,0 +1,17 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "don", "kind": "teams_don_moi", "config": {"nguon": "", "tai_khoan": "", "tu_nhan": true, "trang_thai": "Mới", "nguoi_lam": "", "nguoi_check": "", "do_kho": "", "chu_ky_giay": 30, "max_in_flight": 1},
+     "outputs": [{"name": "don", "type": "json"}]},
+    {"id": "de", "kind": "if", "config": {"expr": "data.do_kho != \"Khó\""},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "goi_lam_don", "kind": "run_workflow", "config": {"workflow": "lam-don", "block": "don", "data_port": "don", "files_port": "", "max_depth": 20},
+     "inputs": [{"name": "data", "type": "json"}, {"name": "files", "type": "file"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "de_nguoi", "kind": "merge", "config": {"mode": "branch"},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "don.don", "to": "de.in"},
+    {"from": "de.true", "to": "goi_lam_don.data"},
+    {"from": "de.false", "to": "de_nguoi.in"}
+  ]
+}

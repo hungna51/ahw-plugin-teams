@@ -1,0 +1,32 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "don", "kind": "teams_don_moi", "config": {"nguon": "", "tai_khoan": "", "tu_nhan": false, "trang_thai": "", "nguoi_lam": "", "nguoi_check": "", "do_kho": "", "chu_ky_giay": 30, "max_in_flight": 1},
+     "outputs": [{"name": "don", "type": "json"}]},
+    {"id": "lam", "kind": "ai", "config": {"model": null, "prompt": "Đọc đơn trong {{in.in}} bằng công cụ teams_doc_don, teams_liet_ke_tep, teams_tai_tep rồi làm đơn. Trả JSON {\"nguon\", \"id\", \"noi_dung\", \"tag\"}: nguon và id giữ nguyên từ đầu vào, noi_dung là tin gửi người check, tag là danh sách người check.", "tools": ["teams_doc_don", "teams_liet_ke_tep", "teams_tai_tep"], "max_steps": 20},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "gui_check", "kind": "teams_gui_tin", "config": {"nguon": "", "tai_khoan": ""},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "ghep", "kind": "ai", "config": {"model": null, "prompt": "Từ {{in.in}} (kết quả gửi tin, có trường don là id đơn) trả JSON {\"nguon\", \"id\"} cho khối chờ. Không gọi công cụ.", "tools": [], "max_steps": 2},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "cho", "kind": "teams_cho_phan_hoi", "config": {"tai_khoan": "", "chu_ky_giay": 60},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "xu_ly", "kind": "ai", "config": {"model": null, "prompt": "Đọc phản hồi của người check trong {{in.in}} (trường tin) rồi sửa đơn nếu cần. Trả JSON {\"nguon\", \"id\", \"ket_qua\"}: ket_qua là \"ok\" khi người check đồng ý, \"sua\" khi phải gửi check lại.", "tools": ["teams_doc_don", "teams_doc_chuoi", "teams_sua_don"], "max_steps": 20},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "xong_chua", "kind": "if", "config": {"expr": "data.ket_qua == \"ok\""},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "xong", "kind": "merge", "config": {"mode": "branch"},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "goi_lai", "kind": "run_workflow", "config": {"workflow": "__self__", "block": "don", "data_port": "don", "files_port": "", "max_depth": 20},
+     "inputs": [{"name": "data", "type": "json"}, {"name": "files", "type": "file"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "don.don", "to": "lam.in"},
+    {"from": "lam.out", "to": "gui_check.in"},
+    {"from": "gui_check.out", "to": "ghep.in"},
+    {"from": "ghep.out", "to": "cho.in"},
+    {"from": "cho.out", "to": "xu_ly.in"},
+    {"from": "xu_ly.out", "to": "xong_chua.in"},
+    {"from": "xong_chua.true", "to": "xong.in"},
+    {"from": "xong_chua.false", "to": "goi_lai.data"}
+  ]
+}
