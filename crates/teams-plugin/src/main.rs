@@ -4,6 +4,7 @@ mod dang_nhap;
 mod ghi;
 mod hanh_dong;
 mod nghe;
+mod tab_kho;
 
 use hanh_dong::Che;
 use std::process::ExitCode;
@@ -17,6 +18,18 @@ fn main() -> ExitCode {
     let ket_qua = match args.as_slice() {
         ["block", ten] => return hanh_dong::chay(Che::Khoi, ten),
         ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
+        ["tab", "kho", rest @ ..] => {
+            return match tab_kho::chay(rest) {
+                Ok(val) => {
+                    println!("{val}");
+                    ExitCode::SUCCESS
+                }
+                Err(loi) => {
+                    eprintln!("{loi}");
+                    ExitCode::from(1)
+                }
+            };
+        }
         ["tab", "tai-khoan", lenh @ ..] => tai_khoan(lenh),
         ["login", lenh @ ..] => dang_nhap::chay(lenh),
         ["listen"] => return nghe::chay(),

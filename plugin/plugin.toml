@@ -21,6 +21,12 @@ label = "Tên công ty"
 kind = "text"
 description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
 
+[[setting]]
+key = "kho_hoan_thanh"
+label = "Thư mục kho hoàn thành"
+kind = "text"
+description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; hoặc xuống dòng."
+
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
 # Khối nhận tham số ở cổng `in` (JSON); `nguon` và `tai_khoan` đặt được qua `config` của khối (cổng `in` đè `config`).
 # Tham số chung: `nguon` (tên nguồn; bỏ được khi chỉ có một nguồn), `tai_khoan` (nhãn; bỏ thì dùng tài khoản mặc định).
@@ -162,3 +168,8 @@ wait = true
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
 config = { tai_khoan = "", chu_ky_giay = 60 }
+
+[[tab]]
+name = "kho"
+label = "Kho hoàn thành"
+command = ["teams-plugin.exe", "tab", "kho"]
