@@ -66,3 +66,13 @@ Quyết định 13 được sửa bởi 39. Quyết định 26 được nói rõ
 
 45. **Tài khoản mặc định.** Hai tài khoản mặc định (cho workflow, cho AI) lưu trong `accounts.json` của plugin và đặt trong tab Tài khoản, không phải cài đặt của AHW. Lý do: cài đặt của AHW chỉ có lựa chọn cố định trong `plugin.toml` và plugin không ghi được vào đó. Sửa spec TK7, WF2 và test I-TK-07, I-WF-02.
 46. **Kho token.** Windows Credential Manager nhận tối đa 1280 ký tự mỗi mục (đo trên máy thật). Token cắt thành mảnh 1200 ký tự: mục `<id>.n` giữ số mảnh, `<id>.0`... giữ từng mảnh.
+
+## Implement 2026-12-16 (tiến trình nghe, P10 đến P13)
+
+47. **Cấu hình khối qua `config` của AHW G7.** Khối đầu vào `teams_don_moi` và khối chờ `teams_cho_phan_hoi` khai `config` trong `plugin.toml`; AHW gửi giá trị người dùng đặt qua dòng `blocks`. Mỗi ô bộ lọc là một chuỗi, các giá trị cách nhau bằng dấu phẩy, vì `config` của AHW chỉ nhận chữ, số và bật/tắt. Tám khối hành động vẫn nhận tham số cố định qua `AHW_TEAMS_THAM_SO`; chuyển sang `config` là việc sau.
+48. **Trạng thái của khối đầu vào lưu theo mã khối**, ở `listen/don-<mã khối>.json` trong thư mục dữ liệu plugin. Giao thức của AHW không cho tiến trình nghe biết nó chạy cho workflow nào, nên hai workflow có khối đầu vào trùng mã sẽ dùng chung trạng thái. Chấp nhận tạm; sửa khi AHW gửi kèm tên workflow.
+49. **Báo lỗi cấu hình và "cần đăng nhập lại" của khối đầu vào ra stderr** (AHW ghi vào `runs/listen/<plugin>.log`). Giao thức của AHW chưa có dòng nào để tiến trình nghe đặt trạng thái cho một khối, nên khối đầu vào không hiện "tạm dừng" trên canvas như DV12 viết; nó chỉ thôi hỏi tới khi đăng nhập lại. Cần một dòng trạng thái ở AHW để làm đủ DV12.
+50. **Mỗi khối đầu vào tự hỏi delta.** Plan mục 7a ghi các khối cùng nguồn và cùng tài khoản dùng chung một lần gọi; chưa làm, vì mỗi khối có mốc delta riêng theo bộ lọc của nó.
+51. **Biết tài khoản đã đăng nhập lại bằng refresh token đổi.** Plan mục 7c ghi theo dõi trạng thái trong `accounts.json`, nhưng tệp đó không giữ trạng thái đăng nhập. Tiến trình nghe nhớ refresh token lúc job đỗ; token trong kho khác đi thì báo chạy tiếp cho khóa `auth:<id>`.
+52. **`key` của job là `<mã khối>:<id đơn>`.** AHW không tạo job thứ hai cho một `key` chưa kết thúc, và plugin cũng tự giữ "đơn có job chưa kết thúc" tới khi nhận `done` (DV3).
+53. **Đồng hồ thử.** Bản debug nhận `AHW_TEAMS_GIAY_MS`: một "giây" của các chu kỳ dài bấy nhiêu mili giây, để test không phải chờ chu kỳ thật. Bản release không đọc biến này.

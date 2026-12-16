@@ -89,6 +89,34 @@ impl GraphClient {
         })
     }
 
+    /// The orders in pages of list items (`{"value": [...]}`), as `tai_danh_sach` reads them.
+    pub async fn doc_dong(&self, n: &Nguon, dong: Vec<String>) -> Result<DanhSach, LoiTeams> {
+        self.doc_trang(n, dong).await
+    }
+
+    /// One delta round of the source's list: its pages and the link for the next round.
+    /// `link` is the link the last round gave; `None` reads the whole list.
+    pub async fn hoi_delta(
+        &self,
+        n: &Nguon,
+        link: Option<&str>,
+    ) -> Result<(Vec<String>, Option<String>), LoiTeams> {
+        let dau = format!("/sites/{}/lists/{}/items/delta", n.site_id, n.list_id);
+        let mut url = link.unwrap_or(&dau).to_string();
+        let mut trang = Vec::new();
+        // 200 pages of 200 items cover the 50 000 rows `tai_danh_sach` reads.
+        for _ in 0..200 {
+            let t = self.get_json(YeuCau::get(&url)).await?;
+            let (sau, delta) = crate::delta::lien_ket(&t);
+            trang.push(t);
+            match (sau, delta) {
+                (Some(sau), _) => url = sau,
+                (None, delta) => return Ok((trang, delta)),
+            }
+        }
+        Ok((trang, None))
+    }
+
     /// Every order of the source (up to 50 000 rows).
     pub async fn tai_danh_sach(&self, n: &Nguon) -> Result<DanhSach, LoiTeams> {
         let url = format!(

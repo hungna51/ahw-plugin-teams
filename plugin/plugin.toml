@@ -130,3 +130,27 @@ description = "Gửi tin vào chuỗi Teams của một đơn; đơn chưa có c
 level = "irreversible"
 command = ["teams-plugin.exe", "tool", "gui-tin"]
 input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản sẽ đứng tên" }, don = { type = "string", description = "Id của đơn" }, noi_dung = { type = "string", description = "Nội dung tin" }, tag = { type = "array", items = { type = "string" }, description = "Tên hoặc email thành viên kênh cần tag" }, tep = { type = "array", items = { type = "string" }, description = "Đường dẫn các tệp gửi kèm" } }, required = ["tai_khoan", "don", "noi_dung"] }
+
+# Tiến trình nghe: chạy suốt lúc một workflow dùng khối của plugin đang chạy.
+# Nó tạo job cho khối đầu vào, báo chạy tiếp cho khối chờ phản hồi, và cho job đỗ vì
+# "cần đăng nhập lại" chạy tiếp sau khi tài khoản đăng nhập lại.
+
+[listen]
+command = ["teams-plugin.exe", "listen"]
+
+# Khối đầu vào: đơn chuyển sang khớp bộ lọc thì thành một job. Mỗi ô bộ lọc nhận các giá trị
+# cách nhau bằng dấu phẩy; ô trống thì không lọc theo vai cột đó.
+[[block]]
+kind = "teams_don_moi"
+source = true
+outputs = [{ name = "don", type = "json" }]
+config = { nguon = "", tai_khoan = "", tu_nhan = true, trang_thai = "", nguoi_lam = "", nguoi_check = "", do_kho = "", chu_ky_giay = 30 }
+
+# Khối chờ phản hồi: job đỗ tới khi chuỗi của đơn có tin mới tag tài khoản của khối.
+# Cổng `in` nhận đơn (`nguon`, `id`; tùy chọn `moc`); cổng `out` trả `tin` và `moc` mới.
+[[block]]
+kind = "teams_cho_phan_hoi"
+wait = true
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+config = { tai_khoan = "", chu_ky_giay = 60 }
