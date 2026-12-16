@@ -132,6 +132,34 @@ pub fn act(
     } else {
         args.clone()
     };
+    run_action(rig, sv, mode, hanh_dong, &stdin, &[], client_id)
+}
+
+/// Runs one action in `block` mode with optional `config` and extra environment variables.
+pub fn act_block(
+    rig: &Rig,
+    sv: &FakeServer,
+    hanh_dong: &str,
+    args: &Value,
+    config: Option<&Value>,
+    env: &[(&str, &str)],
+) -> Kq {
+    let mut stdin = json!({"job": "j1", "inputs": {"in": args}});
+    if let Some(cfg) = config {
+        stdin["config"] = cfg.clone();
+    }
+    run_action(rig, sv, "block", hanh_dong, &stdin, env, true)
+}
+
+fn run_action(
+    rig: &Rig,
+    sv: &FakeServer,
+    mode: &str,
+    hanh_dong: &str,
+    stdin: &Value,
+    env: &[(&str, &str)],
+    client_id: bool,
+) -> Kq {
     let mut c = rig.command();
     c.args([mode, hanh_dong])
         .current_dir(rig.workspace())
@@ -141,6 +169,9 @@ pub fn act(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (k, v) in env {
+        c.env(k, v);
+    }
     if client_id {
         c.env("AHW_SETTING_CLIENT_ID", "client");
     }

@@ -4,8 +4,8 @@
 mod support;
 
 use serde_json::json;
-use support::hanh_dong::{act, both, both_fail, rig, routes, token_ok};
-use support::route;
+use support::hanh_dong::{act, act_block, both, both_fail, rig, routes, token_ok};
+use support::{TOKEN_AI, TOKEN_NGUOI, route};
 
 #[test]
 fn i_hd_01_list_orders_with_a_status_filter() {
@@ -230,4 +230,137 @@ fn unknown_action_and_bad_input_are_errors() {
     assert!(!act(&rig, &sv, "block", "khong-co", &json!({}), true).ok);
     let thieu = both_fail(&rig, &sv, "doc-don", json!({"nguon": "N1"}));
     assert!(thieu.contains("`don`"), "{thieu}");
+}
+
+#[test]
+fn block_reads_source_from_config_when_in_is_empty() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({}),
+        Some(&json!({"nguon": "N1"})),
+        &[],
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let don = kq.value["don"].as_array().unwrap();
+    assert_eq!(don.len(), 100);
+    assert_eq!(don[0]["nguon"], "N1");
+}
+
+#[test]
+fn block_in_port_overrides_config_source() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({"nguon": "N1", "loc": {"do_kho": ["1"]}}),
+        Some(&json!({"nguon": "N2"})),
+        &[],
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let don = kq.value["don"].as_array().unwrap();
+    assert!(!don.is_empty());
+    assert_eq!(don[0]["nguon"], "N1");
+}
+
+#[test]
+fn block_uses_account_from_config() {
+    let token_nguoi = route(
+        "POST /tenant/oauth2/v2.0/token",
+        "200 OK",
+        json!({
+            "access_token": "ACC-NGUOI",
+            "refresh_token": "SECRET-TOKEN-R2",
+            "expires_in": 3600,
+            "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All ChannelMessage.Read.All ChannelMessage.Send ChannelMember.Read.All Sites.ReadWrite.All https://127.0.0.1/AllSites.Read https://127.0.0.1/AllSites.Write"
+        }),
+    )
+    .contains(TOKEN_NGUOI);
+    let mut r = vec![token_nguoi];
+    r.extend(routes(token_ok()));
+    let (rig, sv) = rig(r);
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({}),
+        Some(&json!({"nguon": "N1", "tai_khoan": "Nguoi"})),
+        &[],
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let yc = sv.requests();
+    assert!(
+        yc.iter()
+            .any(|x| x.starts_with("POST /tenant") && x.contains(TOKEN_NGUOI)),
+        "token request must use Nguoi's refresh token"
+    );
+    assert!(
+        !yc.iter().any(|x| x.contains(TOKEN_AI)),
+        "must not use AI's token"
+    );
+    assert!(
+        yc.iter().any(|x| x.starts_with("GET /v1.0/")
+            && x.to_ascii_lowercase()
+                .contains("authorization: bearer acc-nguoi")),
+        "Graph request must carry Nguoi's access token"
+    );
+}
+
+#[test]
+fn empty_config_strings_keep_defaults() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let empty_cfg = json!({"nguon": "", "tai_khoan": ""});
+    // Rig has N1 and N2, so empty nguon must fail just like missing config.
+    let thieu = act_block(&rig, &sv, "liet-ke-don", &json!({}), Some(&empty_cfg), &[]);
+    assert!(!thieu.ok);
+    let loi = thieu.value.as_str().unwrap();
+    assert!(loi.contains("nguon"), "{loi}");
+    assert!(sv.requests().is_empty());
+
+    // Passing nguon on `in` with empty tai_khoan in config uses the default workflow account (AI).
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({"nguon": "N1"}),
+        Some(&empty_cfg),
+        &[],
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let yc = sv.requests();
+    assert!(
+        yc.iter()
+            .any(|x| x.starts_with("POST /tenant") && x.contains(TOKEN_AI))
+    );
+    assert!(!yc.iter().any(|x| x.contains(TOKEN_NGUOI)));
+}
+
+#[test]
+fn ahw_teams_tham_so_env_has_no_effect() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let env = [("AHW_TEAMS_THAM_SO", r#"{"nguon":"N1","tai_khoan":"Nguoi"}"#)];
+    let thieu = act_block(&rig, &sv, "liet-ke-don", &json!({}), None, &env);
+    assert!(!thieu.ok, "AHW_TEAMS_THAM_SO must no longer supply nguon");
+    assert!(thieu.value.as_str().unwrap().contains("nguon"));
+    assert!(sv.requests().is_empty());
+
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({"nguon": "N1"}),
+        None,
+        &env,
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let yc = sv.requests();
+    assert!(
+        yc.iter()
+            .any(|x| x.starts_with("POST /tenant") && x.contains(TOKEN_AI)),
+        "AHW_TEAMS_THAM_SO must not override the default account"
+    );
+    assert!(!yc.iter().any(|x| x.contains(TOKEN_NGUOI)));
 }

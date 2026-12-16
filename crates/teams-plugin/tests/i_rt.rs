@@ -100,3 +100,28 @@ fn the_manifest_declares_the_listener_and_its_two_blocks() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn action_blocks_declare_source_and_account_config() {
+    let tep = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin/plugin.toml");
+    let toml: toml::Table = std::fs::read_to_string(tep).unwrap().parse().unwrap();
+    let hanh_dong: Vec<&toml::Value> = toml["block"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b.get("command").is_some())
+        .collect();
+    assert_eq!(hanh_dong.len(), 8);
+    for b in hanh_dong {
+        let kind = b["kind"].as_str().unwrap();
+        let cfg = b
+            .get("config")
+            .and_then(|v| v.as_table())
+            .unwrap_or_else(|| panic!("{kind} must declare config"));
+        let mut keys: Vec<&str> = cfg.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["nguon", "tai_khoan"], "{kind}");
+        assert_eq!(cfg["nguon"].as_str(), Some(""), "{kind}.nguon");
+        assert_eq!(cfg["tai_khoan"].as_str(), Some(""), "{kind}.tai_khoan");
+    }
+}

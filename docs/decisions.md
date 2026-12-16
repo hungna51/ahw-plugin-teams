@@ -76,3 +76,5 @@ Quyết định 13 được sửa bởi 39. Quyết định 26 được nói rõ
 51. **Biết tài khoản đã đăng nhập lại bằng refresh token đổi.** Plan mục 7c ghi theo dõi trạng thái trong `accounts.json`, nhưng tệp đó không giữ trạng thái đăng nhập. Tiến trình nghe nhớ refresh token lúc job đỗ; token trong kho khác đi thì báo chạy tiếp cho khóa `auth:<id>`.
 52. **`key` của job là `<mã khối>:<id đơn>`.** AHW không tạo job thứ hai cho một `key` chưa kết thúc, và plugin cũng tự giữ "đơn có job chưa kết thúc" tới khi nhận `done` (DV3).
 53. **Đồng hồ thử.** Bản debug nhận `AHW_TEAMS_GIAY_MS`: một "giây" của các chu kỳ dài bấy nhiêu mili giây, để test không phải chờ chu kỳ thật. Bản release không đọc biến này.
+
+54. **Tám khối hành động chuyển sang `config`.** Thay câu cuối của quyết định 47: tám khối hành động khai `config = { nguon = "", tai_khoan = "" }` trong `plugin.toml`, nhận hai tham số này từ `config` trong stdin của khối (cổng `in` đè `config`, chuỗi rỗng giữ mặc định) và bỏ hẳn biến môi trường `AHW_TEAMS_THAM_SO`.

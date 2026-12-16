@@ -22,7 +22,7 @@ kind = "text"
 description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
 
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
-# Khối nhận tham số ở cổng `in` (JSON); tham số cố định đặt trong `env.AHW_TEAMS_THAM_SO` của khối.
+# Khối nhận tham số ở cổng `in` (JSON); `nguon` và `tai_khoan` đặt được qua `config` của khối (cổng `in` đè `config`).
 # Tham số chung: `nguon` (tên nguồn; bỏ được khi chỉ có một nguồn), `tai_khoan` (nhãn; bỏ thì dùng tài khoản mặc định).
 
 [[block]]
@@ -30,30 +30,35 @@ kind = "teams_liet_ke_don"
 command = ["teams-plugin.exe", "block", "liet-ke-don"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_doc_don"
 command = ["teams-plugin.exe", "block", "doc-don"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_liet_ke_tep"
 command = ["teams-plugin.exe", "block", "liet-ke-tep"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_tai_tep"
 command = ["teams-plugin.exe", "block", "tai-tep"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }, { name = "tep", type = "file" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_doc_chuoi"
 command = ["teams-plugin.exe", "block", "doc-chuoi"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[tool]]
 name = "teams_liet_ke_don"
@@ -97,18 +102,21 @@ kind = "teams_sua_don"
 command = ["teams-plugin.exe", "block", "sua-don"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_dinh_tep"
 command = ["teams-plugin.exe", "block", "dinh-tep"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[block]]
 kind = "teams_gui_tin"
 command = ["teams-plugin.exe", "block", "gui-tin"]
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
+config = { nguon = "", tai_khoan = "" }
 
 [[tool]]
 name = "teams_sua_don"

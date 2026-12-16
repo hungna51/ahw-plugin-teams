@@ -1,9 +1,8 @@
 //! Actions, each usable as an AHW block and as an AHW tool with the same arguments and answer.
 //!
-//! Block: stdin `{"job", "inputs": {"in": args}}`, stdout `{"outputs": {"out": answer}}`, error on stderr.
+//! Block: stdin `{"job", "inputs": {"in": args}, "config": {"nguon", "tai_khoan"}}`, stdout `{"outputs": {"out": answer}}`, error on stderr.
 //! Tool: stdin `args`, stdout `{"result": answer}` or `{"error": text}`.
-//! A block may also take fixed arguments from `AHW_TEAMS_THAM_SO` (a JSON object set in the
-//! block's `env` config); the `in` port overrides them.
+//! A block reads its `config` from stdin first, then overlays the `in` port (`in` wins).
 
 use serde_json::{Map, Value, json};
 use std::io::Read;
@@ -78,14 +77,7 @@ fn doc_tham_so(che: Che) -> Result<Map<String, Value>, String> {
     if che == Che::CongCu {
         return doi_tuong(&vao, "Tham số công cụ");
     }
-    let mut ts = match std::env::var("AHW_TEAMS_THAM_SO") {
-        Ok(s) if !s.trim().is_empty() => doi_tuong(
-            &serde_json::from_str(&s)
-                .map_err(|e| format!("AHW_TEAMS_THAM_SO không phải JSON: {e}"))?,
-            "AHW_TEAMS_THAM_SO",
-        )?,
-        _ => Map::new(),
-    };
+    let mut ts = doi_tuong(&vao["config"], "Cấu hình khối (`config`)")?;
     ts.extend(doi_tuong(&vao["inputs"]["in"], "Cổng `in`")?);
     Ok(ts)
 }
