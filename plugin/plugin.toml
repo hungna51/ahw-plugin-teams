@@ -27,6 +27,12 @@ label = "Thư mục kho hoàn thành"
 kind = "text"
 description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; hoặc xuống dòng."
 
+[[setting]]
+key = "thu_muc_tai"
+label = "Thư mục tải tệp"
+kind = "text"
+description = "Thư mục lưu tệp đính kèm khi bấm Tải tệp ở chi tiết đơn (mặc định: thư mục Downloads)."
+
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
 # Khối nhận tham số ở cổng `in` (JSON); `nguon` và `tai_khoan` đặt được qua `config` của khối (cổng `in` đè `config`).
 # Tham số chung: `nguon` (tên nguồn; bỏ được khi chỉ có một nguồn), `tai_khoan` (nhãn; bỏ thì dùng tài khoản mặc định).
