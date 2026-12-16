@@ -162,3 +162,8 @@ wait = true
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
 config = { tai_khoan = "", chu_ky_giay = 60 }
+
+[[tab]]
+name = "don"
+title = "Đơn"
+command = ["teams-plugin.exe", "tab", "don"]
