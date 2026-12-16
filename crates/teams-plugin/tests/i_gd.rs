@@ -315,44 +315,7 @@ fn i_gd_01b_orders_tab_caps_at_500_rows_and_asks_to_filter() {
 
 #[test]
 fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
-    let mut rs = detail_routes(support::hanh_dong::token_ok());
-    rs.insert(
-        1,
-        route(
-            "POST /sites/A/_api/web/ensureuser",
-            "200 OK",
-            json!({"Id": 15}),
-        )
-        .contains("n1@example.com"),
-    );
-    rs.insert(
-        1,
-        route(
-            "POST /sites/A/_api/web/ensureuser",
-            "200 OK",
-            json!({"Id": 16}),
-        )
-        .contains("n2@example.com"),
-    );
-    rs.insert(
-        1,
-        route(
-            "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
-            "200 OK",
-            json!({"TT": "Y"}),
-        ),
-    );
-    let mut updated = support::hanh_dong::item(7);
-    updated["fields"]["TT"] = json!("Y");
-    updated["fields"]["DK"] = json!(3);
-    updated["fields"]["HAN"] = json!("2026-12-25T00:00:00Z");
-    updated["fields"]["NLLookupId"] = json!("16");
-    updated["fields"]["NCLookupId"] = json!(["15"]);
-    // Override GET order 7 after PATCH via second route placed in reverse? No: use single updated order on reload if needed,
-    // wait: FakeServer matches first matching route! So place initial order 7 BEFORE edit or verify screen after re-fetch.
-    // To verify both PATCH payload and rendered new values cleanly, start second FakeServer or check route order:
-    // Here run detail first to get the command, then hit a FakeServer returning updated item 7 on re-read!
-    let sv1 = FakeServer::start(rs);
+    let sv1 = FakeServer::start(detail_routes(support::hanh_dong::token_ok()));
     let rig = support::Rig::new();
     rig.seed_sources(&sv1.url);
 
@@ -363,6 +326,13 @@ fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
         &json!({"row": "7"}),
     );
     let edit_cmd = cmd_of_action(&screen, "Sửa đơn");
+
+    let mut updated = support::hanh_dong::item(7);
+    updated["fields"]["TT"] = json!("Y");
+    updated["fields"]["DK"] = json!(3);
+    updated["fields"]["HAN"] = json!("2026-12-25T00:00:00Z");
+    updated["fields"]["NLLookupId"] = json!("16");
+    updated["fields"]["NCLookupId"] = json!(["15"]);
 
     let mut rs2 = detail_routes(support::hanh_dong::token_ok());
     rs2.insert(
@@ -396,6 +366,20 @@ fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
         .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/items/7?")
     {
         rs2[pos] = route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", updated);
+        let initial = support::hanh_dong::item(7);
+        rs2.insert(
+            pos,
+            route(
+                "GET /v1.0/sites/s1/lists/l1/items/7?",
+                "200 OK",
+                initial.clone(),
+            )
+            .once(),
+        );
+        rs2.insert(
+            pos,
+            route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", initial).once(),
+        );
     }
     let sv2 = FakeServer::start(rs2);
     rig.seed_sources(&sv2.url);
@@ -421,6 +405,10 @@ fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
         .expect("PATCH fields request");
     assert!(patch_req.contains("\"TT\":\"Y\""), "{patch_req}");
     assert!(patch_req.contains("\"DK\":3"), "{patch_req}");
+    assert!(
+        patch_req.contains("\"HAN\":\"2026-12-2"),
+        "expected HAN in PATCH payload: {patch_req}"
+    );
     assert!(patch_req.contains("\"NLLookupId\":\"16\""), "{patch_req}");
     assert!(patch_req.contains("\"NCLookupId\":[\"15\"]"), "{patch_req}");
 
@@ -428,6 +416,144 @@ fn i_gd_02_order_detail_edits_each_role_and_renders_new_values() {
     assert!(
         serialized.contains("2026-12-25") && serialized.contains("Trần Thị B"),
         "expected updated order values on returned screen: {serialized}"
+    );
+}
+
+#[test]
+fn i_gd_02b_order_detail_multi_status_only_sends_changed_roles_and_splits_multi_choice() {
+    let cot_multi = r#"{"value":[
+      {"name":"Title","displayName":"Mã đơn","text":{}},
+      {"name":"TT","displayName":"Trạng thái","choice":{"choices":["A","B","C"],"displayAs":"checkBoxes"}},
+      {"name":"DK","displayName":"Độ khó","number":{}},
+      {"name":"HAN","displayName":"Hạn","dateTime":{"format":"dateOnly"}},
+      {"name":"NL","displayName":"Người làm","personOrGroup":{}},
+      {"name":"NC","displayName":"Người check","personOrGroup":{"allowMultipleSelection":true}},
+      {"name":"teamsConversationMetadata","displayName":"teamsConversationMetadata","hidden":true,"text":{}}
+    ]}"#;
+    let mut item7 = support::hanh_dong::item(7);
+    item7["fields"]["TT"] = json!(["A", "B"]);
+
+    let setup_routes = |item_before: Option<Value>, item_val: Value| {
+        let mut rs = detail_routes(support::hanh_dong::token_ok());
+        if let Some(pos) = rs
+            .iter()
+            .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/columns")
+        {
+            rs[pos] = support::hanh_dong::raw("GET /v1.0/sites/s1/lists/l1/columns", cot_multi);
+        }
+        if let Some(pos) = rs
+            .iter()
+            .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/items/7?")
+        {
+            rs[pos] = route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", item_val);
+            if let Some(prev) = item_before {
+                rs.insert(
+                    pos,
+                    route(
+                        "GET /v1.0/sites/s1/lists/l1/items/7?",
+                        "200 OK",
+                        prev.clone(),
+                    )
+                    .once(),
+                );
+                rs.insert(
+                    pos,
+                    route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", prev).once(),
+                );
+            }
+        }
+        rs
+    };
+
+    let sv1 = FakeServer::start(setup_routes(None, item7.clone()));
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv1.url);
+
+    let screen = run_tab(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let edit_cmd = cmd_of_action(&screen, "Sửa đơn");
+
+    let mut updated_han = item7.clone();
+    updated_han["fields"]["HAN"] = json!("2026-12-30T00:00:00Z");
+    let mut rs2 = setup_routes(Some(item7.clone()), updated_han);
+    rs2.insert(
+        1,
+        route(
+            "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
+            "200 OK",
+            json!({"HAN": "2026-12-30T00:00:00Z"}),
+        ),
+    );
+    let sv2 = FakeServer::start(rs2);
+    rig.seed_sources(&sv2.url);
+
+    // Submitting all prefilled values while changing only `han` must not re-send multi-status `"A, B"`.
+    run_tab(
+        &rig,
+        &sv2.url,
+        &edit_cmd,
+        &json!({
+            "inputs": {
+                "trang_thai": "A, B",
+                "han": "2026-12-30",
+                "nguoi_lam": "Nguyễn Văn A",
+                "nguoi_check": "",
+                "do_kho": "1"
+            }
+        }),
+    );
+    let patch_han = sv2
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields for han");
+    assert!(patch_han.contains("\"HAN\":\"2026-12-"), "{patch_han}");
+    assert!(
+        !patch_han.contains("\"TT\""),
+        "unchanged multi-status must not be sent: {patch_han}"
+    );
+
+    // Changing multi-status via comma-separated input splits into Graph Collection array.
+    let mut updated_tt = item7.clone();
+    updated_tt["fields"]["TT"] = json!(["B", "C"]);
+    let mut rs3 = setup_routes(Some(item7), updated_tt);
+    rs3.insert(
+        1,
+        route(
+            "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
+            "200 OK",
+            json!({"TT": ["B", "C"]}),
+        ),
+    );
+    let sv3 = FakeServer::start(rs3);
+    rig.seed_sources(&sv3.url);
+
+    run_tab(
+        &rig,
+        &sv3.url,
+        &edit_cmd,
+        &json!({
+            "inputs": {
+                "trang_thai": "B, C",
+                "han": "2026-12-20",
+                "nguoi_lam": "Nguyễn Văn A",
+                "nguoi_check": "",
+                "do_kho": "1"
+            }
+        }),
+    );
+    let patch_tt = sv3
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields for multi TT");
+    assert!(
+        patch_tt.contains("\"TT\":[\"B\",\"C\"]"),
+        "expected split multi-choice array in PATCH: {patch_tt}"
     );
 }
 
@@ -456,7 +582,7 @@ fn i_gd_03a_order_detail_thread_renders_text_local_images_files_and_card_title()
         rs[pos] = route(
             "GET /v1.0/teams/g1/channels/k1/messages/c1",
             "200 OK",
-            tin_goc,
+            tin_goc.clone(),
         );
     }
     rs.insert(
@@ -667,8 +793,30 @@ fn i_gd_04_order_detail_downloads_and_attaches_files() {
 
 #[test]
 fn i_gd_05_send_message_from_detail_uses_selected_account_nguoi() {
-    let mut rs = detail_routes(support::hanh_dong::token_ok());
-    rs.insert(
+    let token_keep_nguoi = route(
+        "POST /tenant/oauth2/v2.0/token",
+        "200 OK",
+        json!({
+            "access_token": "ACC",
+            "refresh_token": support::TOKEN_NGUOI,
+            "expires_in": 3600,
+            "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All ChannelMessage.Read.All ChannelMessage.Send ChannelMember.Read.All Sites.ReadWrite.All https://127.0.0.1/AllSites.Read https://127.0.0.1/AllSites.Write"
+        }),
+    );
+    let sv1 = FakeServer::start(detail_routes(token_keep_nguoi));
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv1.url);
+
+    let screen = run_tab(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "Nguoi"],
+        &json!({"row": "7"}),
+    );
+    let send_cmd = cmd_of_action(&screen, "Gửi tin");
+
+    let mut rs2 = detail_routes(support::hanh_dong::token_ok());
+    rs2.insert(
         1,
         route(
             "POST /v1.0/teams/g1/channels/k1/messages/c1/replies",
@@ -676,29 +824,26 @@ fn i_gd_05_send_message_from_detail_uses_selected_account_nguoi() {
             json!({"id": "m5"}),
         ),
     );
-    let sv = FakeServer::start(rs);
-    let rig = support::Rig::new();
-    rig.seed_sources(&sv.url);
+    let sv2 = FakeServer::start(rs2);
+    rig.seed_sources(&sv2.url);
 
-    let screen = run_tab(
-        &rig,
-        &sv.url,
-        &["tab", "chi-tiet", "N1", "Nguoi"],
-        &json!({"row": "7"}),
-    );
-    let send_cmd = cmd_of_action(&screen, "Gửi tin");
     run_tab(
         &rig,
-        &sv.url,
+        &sv2.url,
         &send_cmd,
         &json!({"inputs": {"noi_dung": "Gửi bằng Người"}}),
     );
-    let reqs = sv.requests();
+    let reqs = sv2.requests();
     assert!(
         reqs.iter()
             .any(|r| r.starts_with("POST /tenant/oauth2/v2.0/token")
                 && r.contains(support::TOKEN_NGUOI)),
         "expected Nguoi refresh token on detail send action: {reqs:?}"
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.starts_with("POST /v1.0/teams/g1/channels/k1/messages/c1/replies")),
+        "expected POST reply on send server: {reqs:?}"
     );
 }
 
@@ -733,5 +878,161 @@ fn i_gd_06b_denied_channel_members_reports_clear_error_while_showing_columns_thr
     assert!(
         serialized.contains("thành viên") && serialized.contains("403"),
         "expected clear channel-members permission error in detail screen: {serialized}"
+    );
+}
+
+#[test]
+fn i_gd_04b_download_avoids_overwrite_and_image_cache_skips_refetch() {
+    let rig = support::Rig::new();
+    let dl_dir = rig.dir.path().join("downloads");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    std::fs::write(dl_dir.join("a.pdf"), b"EXISTING-FILE").unwrap();
+
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    let mut tin_goc = serde_json::from_str::<Value>(
+        &support::hanh_dong::routes(support::hanh_dong::token_ok())
+            .into_iter()
+            .find(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1")
+            .unwrap()
+            .body,
+    )
+    .unwrap();
+    tin_goc["body"]["content"] = json!(
+        "<p>đơn mới <img src=\"https://graph.microsoft.com/v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img1/$value\"></p>"
+    );
+    if let Some(pos) = rs
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1")
+    {
+        rs[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1",
+            "200 OK",
+            tin_goc.clone(),
+        );
+    }
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img1/$value",
+            "PNG-CACHED",
+        )
+        .header("Content-Type", "image/png"),
+    );
+    let sv1 = FakeServer::start(rs);
+    rig.seed_sources(&sv1.url);
+
+    let screen = run_tab_env(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    let dl_cmd = cmd_of_action(&screen, "Tải tệp");
+    run_tab_env(
+        &rig,
+        &sv1.url,
+        &dl_cmd,
+        &json!({"inputs": {"tep": "/sites/A/Lists/B/Attachments/7/a.pdf"}}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    assert_eq!(
+        std::fs::read(dl_dir.join("a.pdf")).unwrap(),
+        b"EXISTING-FILE"
+    );
+    let renamed = std::fs::read_dir(&dl_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n != "a.pdf")
+        .expect("non-overwriting download file");
+    assert_eq!(
+        std::fs::read(dl_dir.join(renamed)).unwrap(),
+        b"PDF-BYTES-OF-A"
+    );
+
+    // Reopening detail without image route on sv2 still serves cached image from disk.
+    let mut rs2 = detail_routes(support::hanh_dong::token_ok());
+    if let Some(pos) = rs2
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1")
+    {
+        rs2[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1",
+            "200 OK",
+            tin_goc,
+        );
+    }
+    let sv2 = FakeServer::start(rs2);
+    rig.seed_sources(&sv2.url);
+    let screen2 = run_tab(
+        &rig,
+        &sv2.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let thread2 = screen2["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["view"] == "thread")
+        .unwrap();
+    let imgs = thread2["messages"][0]["images"].as_array().unwrap();
+    assert_eq!(imgs.len(), 1, "{imgs:?}");
+    assert!(
+        !sv2.requests().iter().any(|r| r.contains("hostedContents")),
+        "cached image must not re-fetch from server"
+    );
+}
+
+#[test]
+fn i_gd_07_tai_bytes_url_refuses_external_host() {
+    struct MemStore;
+    impl teams_graph::tai_khoan::TokenStore for MemStore {
+        fn doc(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some("tok".into()))
+        }
+        fn ghi(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn xoa(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let rig = support::Rig::new();
+    rig.seed_sources("https://contoso.sharepoint.com");
+    let sv_evil = FakeServer::start(vec![route(
+        "GET /steal",
+        "200 OK",
+        json!({"secret": "leaked"}),
+    )]);
+    let cfg = teams_graph::cau_hinh::CauHinh {
+        cong_ty: "tenant".into(),
+        tenant_id: "tenant".into(),
+        client_id: "app-ai".into(),
+        goc_dang_nhap: "https://login.microsoftonline.com".into(),
+        goc_graph: "https://graph.microsoft.com".into(),
+    };
+    let so_nguon = teams_graph::nguon::SoNguon::doc(&rig.data()).unwrap();
+    let so_tk = teams_graph::tai_khoan::SoTaiKhoan::doc(&rig.data()).unwrap();
+    let nguon = so_nguon.tim("N1").unwrap();
+    let tk = so_tk.tim("AI").unwrap().clone();
+    let gc = teams_graph::graph_client::GraphClient::new(cfg, Box::new(MemStore), tk).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let external = format!("{}/steal", sv_evil.url);
+    let err = rt.block_on(gc.tai_bytes_url(nguon, &external)).unwrap_err();
+    assert!(
+        err.msg().contains("Từ chối"),
+        "expected external URL rejection: {}",
+        err.msg()
+    );
+    assert!(
+        sv_evil.requests().is_empty(),
+        "bearer token must never be sent to external host: {:?}",
+        sv_evil.requests()
     );
 }
