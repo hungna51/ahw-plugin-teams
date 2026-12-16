@@ -558,6 +558,201 @@ fn i_gd_02b_order_detail_multi_status_only_sends_changed_roles_and_splits_multi_
 }
 
 #[test]
+fn i_gd_02c_multi_choice_single_value_sends_array_and_stale_choices_skip_unchanged_role() {
+    let cot_multi = r#"{"value":[
+      {"name":"Title","displayName":"Mã đơn","text":{}},
+      {"name":"TT","displayName":"Trạng thái","choice":{"choices":["A","B","C"],"displayAs":"checkBoxes"}},
+      {"name":"DK","displayName":"Độ khó","number":{}},
+      {"name":"HAN","displayName":"Hạn","dateTime":{"format":"dateOnly"}},
+      {"name":"NL","displayName":"Người làm","personOrGroup":{}},
+      {"name":"NC","displayName":"Người check","personOrGroup":{"allowMultipleSelection":true}},
+      {"name":"teamsConversationMetadata","displayName":"teamsConversationMetadata","hidden":true,"text":{}}
+    ]}"#;
+
+    let setup_routes =
+        |cot: &'static str, item_before: Value, item_after: Value, patch_body: Value| {
+            let mut rs = detail_routes(support::hanh_dong::token_ok());
+            if let Some(pos) = rs
+                .iter()
+                .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/columns")
+            {
+                rs[pos] = support::hanh_dong::raw("GET /v1.0/sites/s1/lists/l1/columns", cot);
+            }
+            if let Some(pos) = rs
+                .iter()
+                .position(|r| r.khop == "GET /v1.0/sites/s1/lists/l1/items/7?")
+            {
+                rs[pos] = route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", item_after);
+                rs.insert(
+                    pos,
+                    route(
+                        "GET /v1.0/sites/s1/lists/l1/items/7?",
+                        "200 OK",
+                        item_before.clone(),
+                    )
+                    .once(),
+                );
+                rs.insert(
+                    pos,
+                    route(
+                        "GET /v1.0/sites/s1/lists/l1/items/7?",
+                        "200 OK",
+                        item_before,
+                    )
+                    .once(),
+                );
+            }
+            rs.insert(
+                1,
+                route(
+                    "PATCH /v1.0/sites/s1/lists/l1/items/7/fields",
+                    "200 OK",
+                    patch_body,
+                ),
+            );
+            rs
+        };
+
+    // 1. Multi-choice edited from ["A", "B"] to a single option "C" (no comma) must send ["C"].
+    let mut item_ab = support::hanh_dong::item(7);
+    item_ab["fields"]["TT"] = json!(["A", "B"]);
+    let mut item_c = item_ab.clone();
+    item_c["fields"]["TT"] = json!(["C"]);
+    let sv1 = FakeServer::start(setup_routes(
+        cot_multi,
+        item_ab,
+        item_c,
+        json!({"TT": ["C"]}),
+    ));
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv1.url);
+    let screen1 = run_tab(
+        &rig,
+        &sv1.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let edit_cmd1 = cmd_of_action(&screen1, "Sửa đơn");
+    run_tab(
+        &rig,
+        &sv1.url,
+        &edit_cmd1,
+        &json!({
+            "inputs": {
+                "trang_thai": "C",
+                "han": "2026-12-20",
+                "nguoi_lam": "Nguyễn Văn A",
+                "nguoi_check": "",
+                "do_kho": "1"
+            }
+        }),
+    );
+    let patch_single_multi = sv1
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields for single multi-choice value");
+    assert!(
+        patch_single_multi.contains("\"TT\":[\"C\"]"),
+        "expected single multi-choice value as JSON array: {patch_single_multi}"
+    );
+
+    // 2. Stale single-choice value "Cũ" (not in ["X", "Y"]) while editing only `han` omits TT.
+    let mut item_stale_single = support::hanh_dong::item(7);
+    item_stale_single["fields"]["TT"] = json!("Cũ");
+    let mut item_stale_single_after = item_stale_single.clone();
+    item_stale_single_after["fields"]["HAN"] = json!("2026-12-30T00:00:00Z");
+    let sv2 = FakeServer::start(setup_routes(
+        support::hanh_dong::COT,
+        item_stale_single,
+        item_stale_single_after,
+        json!({"HAN": "2026-12-30T00:00:00Z"}),
+    ));
+    rig.seed_sources(&sv2.url);
+    let screen2 = run_tab(
+        &rig,
+        &sv2.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let edit_cmd2 = cmd_of_action(&screen2, "Sửa đơn");
+    run_tab(
+        &rig,
+        &sv2.url,
+        &edit_cmd2,
+        &json!({
+            "inputs": {
+                "trang_thai": "Cũ",
+                "han": "2026-12-30",
+                "nguoi_lam": "Nguyễn Văn A",
+                "nguoi_check": "",
+                "do_kho": "1"
+            }
+        }),
+    );
+    let patch_stale_single = sv2
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields for stale single choice");
+    assert!(
+        patch_stale_single.contains("\"HAN\":\"2026-12-"),
+        "{patch_stale_single}"
+    );
+    assert!(
+        !patch_stale_single.contains("\"TT\""),
+        "unchanged stale single choice must be omitted: {patch_stale_single}"
+    );
+
+    // 3. Stale multi-choice ["Cũ", "A"] while editing only `han` omits TT.
+    let mut item_stale_multi = support::hanh_dong::item(7);
+    item_stale_multi["fields"]["TT"] = json!(["Cũ", "A"]);
+    let mut item_stale_multi_after = item_stale_multi.clone();
+    item_stale_multi_after["fields"]["HAN"] = json!("2026-12-31T00:00:00Z");
+    let sv3 = FakeServer::start(setup_routes(
+        cot_multi,
+        item_stale_multi,
+        item_stale_multi_after,
+        json!({"HAN": "2026-12-31T00:00:00Z"}),
+    ));
+    rig.seed_sources(&sv3.url);
+    let screen3 = run_tab(
+        &rig,
+        &sv3.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let edit_cmd3 = cmd_of_action(&screen3, "Sửa đơn");
+    run_tab(
+        &rig,
+        &sv3.url,
+        &edit_cmd3,
+        &json!({
+            "inputs": {
+                "trang_thai": "Cũ, A",
+                "han": "2026-12-31",
+                "nguoi_lam": "Nguyễn Văn A",
+                "nguoi_check": "",
+                "do_kho": "1"
+            }
+        }),
+    );
+    let patch_stale_multi = sv3
+        .requests()
+        .into_iter()
+        .find(|r| r.starts_with("PATCH /v1.0/sites/s1/lists/l1/items/7/fields"))
+        .expect("PATCH fields for stale multi choice");
+    assert!(
+        patch_stale_multi.contains("\"HAN\":\"2026-12-"),
+        "{patch_stale_multi}"
+    );
+    assert!(
+        !patch_stale_multi.contains("\"TT\""),
+        "unchanged stale multi choice must be omitted: {patch_stale_multi}"
+    );
+}
+
+#[test]
 fn i_gd_03a_order_detail_thread_renders_text_local_images_files_and_card_title() {
     let mut rs = detail_routes(support::hanh_dong::token_ok());
     let png_bytes: &[u8] = b"PNG-FAKE-IMAGE-1";
@@ -982,6 +1177,176 @@ fn i_gd_04b_download_avoids_overwrite_and_image_cache_skips_refetch() {
     assert!(
         !sv2.requests().iter().any(|r| r.contains("hostedContents")),
         "cached image must not re-fetch from server"
+    );
+}
+
+#[test]
+fn i_gd_04c_duplicate_attachment_filenames_select_by_path() {
+    let rig = support::Rig::new();
+    let dl_dir = rig.dir.path().join("downloads_dup");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+    rs.retain(|r| !r.khop.contains("GetFileByServerRelativePath"));
+    if let Some(pos) = rs.iter().position(|r| r.khop.contains("AttachmentFiles")) {
+        rs[pos] = route(
+            "GET /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles",
+            "200 OK",
+            json!({"value": [
+                {"FileName": "a.pdf", "ServerRelativeUrl": "/sites/A/Lists/B/Attachments/7/dir1/a.pdf"},
+                {"FileName": "a.pdf", "ServerRelativeUrl": "/sites/A/Lists/B/Attachments/7/dir2/a.pdf"},
+            ]}),
+        );
+    }
+    rs.insert(
+        1,
+        route(
+            "GET /sites/A/_api/web/GetFileByServerRelativePath",
+            "200 OK",
+            json!({"Length": "8", "TimeLastModified": "2026-12-01T08:00:00Z"}),
+        )
+        .contains("dir1%2Fa.pdf"),
+    );
+    rs.insert(
+        1,
+        route(
+            "GET /sites/A/_api/web/GetFileByServerRelativePath",
+            "200 OK",
+            json!({"Length": "8", "TimeLastModified": "2026-12-01T08:00:00Z"}),
+        )
+        .contains("dir2%2Fa.pdf"),
+    );
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /sites/A/_api/web/GetFileByServerRelativePath",
+            "PDF-DIR1",
+        )
+        .contains("dir1%2Fa.pdf')/$value"),
+    );
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /sites/A/_api/web/GetFileByServerRelativePath",
+            "PDF-DIR2",
+        )
+        .contains("dir2%2Fa.pdf')/$value"),
+    );
+    let sv = FakeServer::start(rs);
+    rig.seed_sources(&sv.url);
+
+    let screen = run_tab_env(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    let dl_cmd = cmd_of_action(&screen, "Tải tệp");
+    run_tab_env(
+        &rig,
+        &sv.url,
+        &dl_cmd,
+        &json!({"inputs": {"tep": "/sites/A/Lists/B/Attachments/7/dir2/a.pdf"}}),
+        &[("AHW_SETTING_THU_MUC_TAI", dl_dir.to_str().unwrap())],
+    );
+    assert_eq!(std::fs::read(dl_dir.join("a.pdf")).unwrap(), b"PDF-DIR2");
+}
+
+#[test]
+fn i_gd_03b_thread_over_500_messages_fetches_newest_image_skips_cutoff() {
+    let rig = support::Rig::new();
+    let mut rs = detail_routes(support::hanh_dong::token_ok());
+
+    let tin_old = json!({
+        "id": "c1",
+        "messageType": "message",
+        "createdDateTime": "2026-12-10T00:00:00Z",
+        "from": {"user": {"displayName": "Trần Thị B"}},
+        "body": {"contentType": "html", "content": "<p>old <img src=\"https://graph.microsoft.com/v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img_old/$value\"></p>"},
+        "attachments": []
+    });
+    let mut replies = Vec::new();
+    for i in 1..=500usize {
+        replies.push(json!({
+            "id": format!("r{i}"),
+            "messageType": "message",
+            "createdDateTime": format!("2026-12-11T{:02}:{:02}:00Z", (i / 60) % 24, i % 60),
+            "from": {"user": {"displayName": "Nguyễn Văn A"}},
+            "body": {"contentType": "html", "content": format!("<p>msg {i}</p>")},
+            "attachments": []
+        }));
+    }
+    replies.push(json!({
+        "id": "r501",
+        "messageType": "message",
+        "createdDateTime": "2026-12-16T12:00:00Z",
+        "from": {"user": {"displayName": "Trần Thị B"}},
+        "body": {"contentType": "html", "content": "<p>newest <img src=\"https://graph.microsoft.com/v1.0/teams/g1/channels/k1/messages/c1/replies/r501/hostedContents/img_new/$value\"></p>"},
+        "attachments": []
+    }));
+
+    if let Some(pos) = rs
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1")
+    {
+        rs[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1",
+            "200 OK",
+            tin_old,
+        );
+    }
+    if let Some(pos) = rs
+        .iter()
+        .position(|r| r.khop == "GET /v1.0/teams/g1/channels/k1/messages/c1/replies")
+    {
+        rs[pos] = route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/replies",
+            "200 OK",
+            json!({"value": replies}),
+        );
+    }
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/replies/r501/hostedContents/img_new/$value",
+            "PNG-NEWEST",
+        )
+        .header("Content-Type", "image/png"),
+    );
+    rs.insert(
+        1,
+        support::hanh_dong::raw(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/hostedContents/img_old/$value",
+            "PNG-OLD",
+        )
+        .header("Content-Type", "image/png"),
+    );
+
+    let sv = FakeServer::start(rs);
+    rig.seed_sources(&sv.url);
+    let screen = run_tab(
+        &rig,
+        &sv.url,
+        &["tab", "chi-tiet", "N1", "AI"],
+        &json!({"row": "7"}),
+    );
+    let thread = screen["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["view"] == "thread")
+        .unwrap();
+    let msgs = thread["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 500, "thread should cap at 500 newest messages");
+    assert!(
+        sv.requests().iter().any(|r| r.contains("img_new")),
+        "newest visible image must be fetched: {:?}",
+        sv.requests()
+    );
+    assert!(
+        !sv.requests().iter().any(|r| r.contains("img_old")),
+        "cut-off oldest message image must not be fetched"
     );
 }
 

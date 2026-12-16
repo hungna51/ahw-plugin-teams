@@ -418,7 +418,7 @@ async fn thuc_hien_hanh_dong(
                     val.parse::<f64>()
                         .map(Value::from)
                         .unwrap_or_else(|_| json!(val))
-                } else if is_multi && val.contains(',') {
+                } else if is_multi {
                     let ds: Vec<Value> = val
                         .split(',')
                         .map(str::trim)
