@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod hanh_dong;
+pub mod nghe;
 
 use serde_json::{Value, json};
 use std::collections::HashMap;

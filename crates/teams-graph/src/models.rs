@@ -11,6 +11,8 @@ pub enum LoiTeams {
     CanDangNhapLai(String),
     /// Microsoft is throttling: wait this many seconds.
     QuaTai(u64),
+    /// The delta link is too old (HTTP 410): read the whole list again.
+    DeltaHetHan,
     ThongThuong(String),
 }
 
@@ -19,6 +21,7 @@ impl LoiTeams {
         match self {
             LoiTeams::DonDaDoi(s) | LoiTeams::ThongThuong(s) => s.clone(),
             LoiTeams::CanDangNhapLai(nhan) => format!("Tài khoản `{nhan}` cần đăng nhập lại"),
+            LoiTeams::DeltaHetHan => "Mốc thay đổi của danh sách đã hết hạn".to_string(),
             LoiTeams::QuaTai(giay) => {
                 format!("Microsoft đang giới hạn tần suất, thử lại sau {giay} giây")
             }

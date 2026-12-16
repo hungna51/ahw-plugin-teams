@@ -432,6 +432,13 @@ fn doc_mot_tin(m: &Value) -> TinNhan {
     }
 }
 
+/// Milliseconds since 1970 of an ISO time such as a message's `createdDateTime`.
+pub fn moc_ms(iso: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(iso.trim())
+        .ok()
+        .map(|t| t.timestamp_millis())
+}
+
 pub fn doc_tin(json: &str) -> Vec<TinNhan> {
     let Ok(v) = serde_json::from_str::<Value>(json) else {
         return Vec::new();

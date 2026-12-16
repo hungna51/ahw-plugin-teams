@@ -3,6 +3,7 @@
 mod dang_nhap;
 mod ghi;
 mod hanh_dong;
+mod nghe;
 
 use hanh_dong::Che;
 use std::process::ExitCode;
@@ -18,6 +19,7 @@ fn main() -> ExitCode {
         ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
         ["tab", "tai-khoan", lenh @ ..] => tai_khoan(lenh),
         ["login", lenh @ ..] => dang_nhap::chay(lenh),
+        ["listen"] => return nghe::chay(),
         [mode, ..] if MODES.contains(mode) => Err(format!("mode `{mode}` is not implemented yet")),
         _ => {
             eprintln!("usage: teams-plugin <{}>", MODES.join("|"));

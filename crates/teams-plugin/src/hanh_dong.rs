@@ -46,6 +46,10 @@ pub fn chay(che: Che, ten: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         (Err(loi), Che::Khoi) => {
+            if let Some((khoa, ly_do)) = loi.strip_prefix(DO).and_then(|l| l.split_once('\n')) {
+                println!("{}", json!({ "wait": khoa, "reason": ly_do }));
+                return ExitCode::from(MA_DO);
+            }
             eprintln!("{loi}");
             ExitCode::from(1)
         }
@@ -250,11 +254,22 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
             }
         }
     })
-    .map_err(|e: teams_graph::models::LoiTeams| e.msg())
+    .map_err(|e: teams_graph::models::LoiTeams| match e {
+        // A block asks AHW to park the job until the account signs in again (spec WF3).
+        teams_graph::models::LoiTeams::CanDangNhapLai(_) if che == Che::Khoi => {
+            format!("{DO}auth:{}\n{}", gc.tai_khoan().id, e.msg())
+        }
+        e => e.msg(),
+    })
 }
 
+/// Marks an error text that asks AHW to park the job: `DO<key>\n<reason>`.
+const DO: &str = "\u{0}do:";
+/// The exit code by which a block of a listening plugin asks to wait.
+const MA_DO: u8 = 75;
+
 /// An order as the answer shows it. `day_du` adds every column by its display name.
-fn don_json(nguon: &Nguon, d: &DonTeams, day_du: bool) -> Value {
+pub(crate) fn don_json(nguon: &Nguon, d: &DonTeams, day_du: bool) -> Value {
     let mut v = json!({
         "nguon": nguon.ten,
         "id": d.id,
@@ -278,7 +293,7 @@ fn don_json(nguon: &Nguon, d: &DonTeams, day_du: bool) -> Value {
     v
 }
 
-fn tin_json(t: &TinNhan) -> Value {
+pub(crate) fn tin_json(t: &TinNhan) -> Value {
     let tep: Vec<Value> = t
         .tep
         .iter()

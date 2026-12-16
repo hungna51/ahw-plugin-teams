@@ -273,6 +273,9 @@ impl GraphClient {
             // No header: Microsoft's guidance is to back off; 30 s is the first step.
             return Err(LoiTeams::QuaTai(cho.unwrap_or(30)));
         }
+        if ma == StatusCode::GONE {
+            return Err(LoiTeams::DeltaHetHan);
+        }
         let ly_do = ma.canonical_reason().unwrap_or("");
         let than = res.text().await.unwrap_or_default();
         Err(LoiTeams::ThongThuong(format!(
