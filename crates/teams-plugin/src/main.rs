@@ -7,6 +7,7 @@ mod nghe;
 mod tab_chi_tiet;
 mod tab_don;
 mod tab_tai_khoan;
+mod tab_kho;
 
 use hanh_dong::Che;
 use serde_json::Value;
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
     let ket_qua: Result<Value, String> = match args.as_slice() {
         ["block", ten] => return hanh_dong::chay(Che::Khoi, ten),
         ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
+        ["tab", "kho", rest @ ..] => tab_kho::chay(rest),
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
         ["tab", "tai-khoan", lenh @ ..] => tab_tai_khoan::chay(lenh),

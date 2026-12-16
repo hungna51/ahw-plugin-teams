@@ -202,6 +202,11 @@ impl GraphClient {
         Ok(moi.access)
     }
 
+    /// Base Graph API URL (overridden by `AHW_TEAMS_GRAPH_URL` in tests).
+    pub(crate) fn goc_graph(&self) -> &str {
+        &self.cau_hinh.goc_graph
+    }
+
     /// Sends one request. A 401/403 on a reused access token is retried once with a fresh one.
     /// Throttling is not retried here: the caller decides how to wait (`LoiTeams::QuaTai`).
     pub async fn gui(&self, yc: YeuCau<'_>) -> Result<reqwest::Response, LoiTeams> {

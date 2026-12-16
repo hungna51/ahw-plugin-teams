@@ -22,6 +22,12 @@ kind = "text"
 description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
 
 [[setting]]
+key = "kho_hoan_thanh"
+label = "Thư mục kho hoàn thành"
+kind = "text"
+description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; (nếu có nhiều kho)."
+
+[[setting]]
 key = "thu_muc_tai"
 label = "Thư mục tải tệp"
 kind = "text"
@@ -178,3 +184,8 @@ command = ["teams-plugin.exe", "tab", "don"]
 name = "tai-khoan"
 title = "Tài khoản"
 command = ["teams-plugin.exe", "tab", "tai-khoan"]
+
+[[tab]]
+name = "kho"
+title = "Kho hoàn thành"
+command = ["teams-plugin.exe", "tab", "kho"]
