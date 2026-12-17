@@ -18,7 +18,7 @@ Hai workflow đi cùng nhau. Chép cả hai thư mục (`phan-loai`, `lam-don`) 
 - `trang_thai = "Mới"` và `do_kho != "Khó"` là giá trị giả định; đổi theo danh sách cột của nguồn.
 - Đặt `model` cho 3 khối `ai`.
 - Khối `ai` xen giữa là chỗ biến dữ liệu khối này thành dạng khối sau cần (AHW chưa có khối biến đổi JSON). Công cụ ghi của AI (`teams_sua_don`) cần được cho phép trong hộp hỏi của AHW.
-- `max_in_flight = 1` ở `don`: mỗi lúc chỉ một đơn chạy, đơn khác xếp hàng (DV9). Trần chung của plugin (mặc định 3) chỉnh ở tab Thiết lập.
+- `max_in_flight = 1` ở `don`: mỗi lúc chỉ một đơn chạy, đơn khác xếp hàng (DV9). Trần chung của plugin (mặc định 3) chỉnh ở tab Thiết lập (Cài đặt › Plugin › Teams).
 
 ## Thử tay
 

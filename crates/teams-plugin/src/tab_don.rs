@@ -61,10 +61,9 @@ pub(crate) fn chon_nguon_tab<'a>(
     };
     match ten {
         Some(t) => so.tim(t),
-        None => so
-            .nguon
-            .first()
-            .ok_or_else(|| "Chưa có nguồn nào. Hãy thêm nguồn ở tab Thiết lập.".into()),
+        None => so.nguon.first().ok_or_else(|| {
+            "Chưa có nguồn nào. Hãy thêm nguồn ở tab Thiết lập (Cài đặt › Plugin › Teams).".into()
+        }),
     }
 }
 
@@ -85,7 +84,7 @@ pub(crate) fn chon_tai_khoan_tab<'a>(
         None => so
             .tai_khoan
             .first()
-            .ok_or_else(|| "Chưa đăng nhập tài khoản nào. Hãy thêm trong tab Tài khoản.".into()),
+            .ok_or_else(|| "Chưa đăng nhập tài khoản nào. Hãy thêm trong tab Tài khoản (Cài đặt › Plugin › Teams).".into()),
     }
 }
 
@@ -104,14 +103,14 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     if so_nguon.nguon.is_empty() {
         return Ok(json!({
             "view": "text",
-            "text": "Chưa có nguồn nào. Hãy mở tab Thiết lập để thêm nguồn."
+            "text": "Chưa có nguồn nào. Hãy mở tab Thiết lập (Cài đặt › Plugin › Teams) để thêm nguồn."
         }));
     }
     let so_tk = SoTaiKhoan::doc(&thu_muc)?;
     if so_tk.tai_khoan.is_empty() {
         return Ok(json!({
             "view": "text",
-            "text": "Chưa có tài khoản nào đăng nhập. Hãy mở tab Tài khoản để đăng nhập."
+            "text": "Chưa có tài khoản nào đăng nhập. Hãy mở tab Tài khoản (Cài đặt › Plugin › Teams) để đăng nhập."
         }));
     }
 
