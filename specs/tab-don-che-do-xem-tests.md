@@ -34,3 +34,12 @@ Cách đọc và môi trường chung như [plugin-teams-tests.md](plugin-teams-
 | M-CX-02 | CX3–CX7, CX20 | Chọn từng chế độ xem của một danh sách đơn thật dưới 500 đơn, so với cùng chế độ xem trên Teams: cột, thứ tự cột, sắp xếp, bộ lọc, nhóm, số đếm khớp |
 | M-CX-03 | CX5 | Chế độ xem có "của tôi": hai tài khoản khác nhau thấy hai tập đơn khác nhau, mỗi tập đúng người |
 | M-CX-04 | CX9–CX11 | Tạo chế độ xem trong ứng dụng; kết quả khớp mong đợi khi đối chiếu bằng tay; Teams không thấy chế độ xem này |
+
+## Kết quả test tay (2026-12-17, tenant thật, tài khoản `Main`)
+
+| ID | Kết quả |
+|---|---|
+| M-CX-02 | **Đạt.** Người dùng so các chế độ xem với Teams: số đếm nhóm khớp. |
+| M-CX-03 | **Đạt với một tài khoản.** "Của tôi" ra 187 đơn, đơn nào cũng có tài khoản đó ở cột người làm; so với 500 đơn mới nhất: 147 khớp, 0 thiếu, 0 thừa. **Chưa thử tài khoản thứ hai** (tài khoản AI chưa có giấy phép Teams). |
+| M-CX-01 | **Đạt một phần.** Dựng màn hình bằng mã vẽ của AHW `staging`: theme sáng, tối, 375px đều đọc được, trang không cuộn ngang, bảng cuộn ngang trong khung, dòng nhóm không bấm được. Hai chỗ xấu: tiêu đề nhóm dồn vào cột đầu (xuống 4 dòng); nhiều dòng cao bất thường. Đã sửa: tiêu đề nhóm bỏ tên cột; ô dài hoặc nhiều dòng rút thành một dòng tối đa 80 ký tự. **Chưa kiểm lại sau sửa và chưa bấm thử trên cửa sổ app thật.** |
+| M-CX-04 | Chưa làm (tạo chế độ xem trong ứng dụng qua giao diện; T0 đã chạy bốn chế độ xem tự tạo bằng dòng lệnh). |

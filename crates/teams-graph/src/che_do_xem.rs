@@ -593,6 +593,17 @@ pub fn o_chu(v: &Value) -> String {
     }
 }
 
+/// A cell on one short line: long or multi-line text would make the row tall (M-CX-01).
+fn ngan(s: &str) -> String {
+    const TOI_DA: usize = 80;
+    let mot_dong = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if mot_dong.chars().count() > TOI_DA {
+        format!("{}…", mot_dong.chars().take(TOI_DA).collect::<String>())
+    } else {
+        mot_dong
+    }
+}
+
 /// The value of a column in a row. The title column `LinkTitle` is `Title` in a row (T0).
 fn gia_tri<'a>(r: &'a Value, c: &str) -> &'a Value {
     if r[c].is_null() && c.starts_with("LinkTitle") {
@@ -618,13 +629,12 @@ pub fn dung_bang(
     let o_cua = |r: &Value, c: &str| o_chu(gia_tri(r, c));
     let don = |r: &Value| Dong::Don {
         id: o_chu(&r["ID"]),
-        o: cot_xem.iter().map(|c| o_cua(r, c)).collect(),
+        o: cot_xem.iter().map(|c| ngan(&o_cua(r, c))).collect(),
     };
     fn gom(
         rows: &[&Value],
         nhom: &[String],
         sau: usize,
-        tieu: &dyn Fn(&str) -> String,
         out: &mut Vec<Dong>,
         don: &dyn Fn(&Value) -> Dong,
     ) {
@@ -657,18 +667,14 @@ pub fn dung_bang(
             } else {
                 k
             };
-            out.push(Dong::Nhom(format!(
-                "{}▼ {}: {k} ({})",
-                "— ".repeat(sau),
-                tieu(c),
-                dem
-            )));
-            gom(&v, &nhom[1..], sau + 1, tieu, out, don);
+            // The text sits in the first column only, so it stays short: no column title.
+            out.push(Dong::Nhom(format!("{}▼ {k} ({dem})", "— ".repeat(sau))));
+            gom(&v, &nhom[1..], sau + 1, out, don);
         }
     }
     let ds: Vec<&Value> = rows.iter().collect();
     let mut out = Vec::new();
-    gom(&ds, nhom, 0, &tieu_de, &mut out, &don);
+    gom(&ds, nhom, 0, &mut out, &don);
     (cot_xem.iter().map(|c| tieu_de(c)).collect(), out)
 }
 
@@ -700,6 +706,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_long_multi_line_cell_becomes_one_short_line() {
+        let cots = [cot("CY", "Chú ý")];
+        let dai = format!("dòng một\n\ndòng hai {}", "x".repeat(200));
+        let rows = [json!({"ID": "1", "CY": dai})];
+        let (_, bang) = dung_bang(&["CY".into()], &[], &cots, &rows);
+        let Dong::Don { o, .. } = &bang[0] else {
+            panic!()
+        };
+        assert!(o[0].starts_with("dòng một dòng hai x") && !o[0].contains('\n'));
+        assert_eq!(o[0].chars().count(), 81);
+    }
+
     /// T0: a group's size and shown text come with its first row.
     #[test]
     fn a_group_uses_the_size_and_text_sharepoint_sends() {
@@ -709,6 +728,6 @@ mod tests {
             json!({"ID": "2", "HAN": "28/09/2026"}),
         ];
         let (_, bang) = dung_bang(&["HAN".into()], &["HAN".into()], &cots, &rows);
-        assert_eq!(bang[0], Dong::Nhom("▼ Hạn: 28/09/2026 (7)".into()));
+        assert_eq!(bang[0], Dong::Nhom("▼ 28/09/2026 (7)".into()));
     }
 }
