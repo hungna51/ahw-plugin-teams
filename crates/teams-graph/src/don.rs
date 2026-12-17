@@ -34,6 +34,26 @@ fn ma_hoa_site_id(site_id: &str) -> String {
     urlencoding::encode(site_id).replace("%2C", ",")
 }
 
+/// (host, site path, list segment) of a SharePoint list URL, as a Lists tab holds it:
+/// `https://host/sites/X/Lists/Y/AllItems.aspx`, also when it sits encoded inside a query.
+pub fn list_tu_url(url: &str) -> Option<(String, String, String)> {
+    let url = urlencoding::decode(url).ok()?.into_owned();
+    let host = url.strip_prefix("https://")?.split('/').next()?.to_owned();
+    let lower = url.to_lowercase();
+    let at = lower.rfind("/lists/")?;
+    let seg: String = url[at + 7..].split(['/', '?', '&', '#']).next()?.to_owned();
+    let before = &url[..at];
+    let from = ["/sites/", "/teams/"]
+        .iter()
+        .filter_map(|p| before.to_lowercase().rfind(p))
+        .max()?;
+    let site_path = before[from..].to_owned();
+    if seg.is_empty() || site_path.split('/').count() < 3 {
+        return None;
+    }
+    Some((host, site_path, seg))
+}
+
 fn scope_sharepoint(host: &str) -> String {
     format!("offline_access https://{host}/AllSites.Read")
 }
@@ -310,6 +330,8 @@ impl GraphClient {
         Ok(doc_danh_sach(&js))
     }
 
+    /// The lists of a team: those of its root site, then the lists pinned as tabs in its
+    /// channels, which may live in another site.
     pub async fn danh_sach_cua_nhom(&self, nhom_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {
         let site_js = self
             .get_json(YeuCau::get(&format!(
@@ -323,10 +345,81 @@ impl GraphClient {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| loi("Không lấy được site gốc của nhóm."))?
             .to_string();
+        let mut ds = self.danh_sach_cua_site(&site_id).await?;
+        // Best effort: a channel or tab that cannot be read leaves the root lists as they are.
+        if let Ok(tabs) = self.list_ghim_trong_kenh(nhom_id).await {
+            for (host, site_path, seg) in tabs {
+                let Ok(js) = self
+                    .get_json(YeuCau::get(&format!(
+                        "/sites/{host}:{site_path}?$select=id"
+                    )))
+                    .await
+                else {
+                    continue;
+                };
+                let Some(id) = serde_json::from_str::<Value>(&js)
+                    .ok()
+                    .and_then(|v| v["id"].as_str().map(str::to_owned))
+                else {
+                    continue;
+                };
+                let Ok(lists) = self.danh_sach_cua_site(&id).await else {
+                    continue;
+                };
+                let duoi = format!("/lists/{}", seg.to_lowercase());
+                for l in lists {
+                    let url = urlencoding::decode(&l.web_url)
+                        .map(|u| u.to_lowercase())
+                        .unwrap_or_default();
+                    if url.trim_end_matches('/').ends_with(&duoi)
+                        && !ds.iter().any(|d| d.list_id == l.list_id)
+                    {
+                        ds.push(l);
+                    }
+                }
+            }
+        }
+        Ok(ds)
+    }
+
+    /// (host, site path, list segment) of every Lists tab pinned in the team's channels.
+    async fn list_ghim_trong_kenh(
+        &self,
+        nhom_id: &str,
+    ) -> Result<Vec<(String, String, String)>, LoiTeams> {
+        let mut out: Vec<(String, String, String)> = Vec::new();
+        for (kenh_id, _) in self.kenh_cua_nhom(nhom_id).await? {
+            let Ok(js) = self
+                .get_json(YeuCau::get(&format!(
+                    "/teams/{}/channels/{}/tabs?$select=id,displayName,configuration",
+                    urlencoding::encode(nhom_id),
+                    urlencoding::encode(&kenh_id)
+                )))
+                .await
+            else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(&js).unwrap_or(Value::Null);
+            for tab in v["value"].as_array().into_iter().flatten() {
+                let cfg = &tab["configuration"];
+                for key in ["websiteUrl", "contentUrl"] {
+                    if let Some(t) = cfg[key].as_str().and_then(list_tu_url)
+                        && !out.contains(&t)
+                    {
+                        out.push(t);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    async fn danh_sach_cua_site(&self, site_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {
         let lists_js = self
             .get_json(YeuCau::get(&format!(
                 "/sites/{}/lists?$select=id,displayName,webUrl,system&$top=999",
-                ma_hoa_site_id(&site_id)
+                ma_hoa_site_id(site_id)
             )))
             .await?;
         let lists_v: Value = serde_json::from_str(&lists_js).map_err(|e| loi(e.to_string()))?;
@@ -343,7 +436,7 @@ impl GraphClient {
                 }
                 let ten = l["displayName"].as_str().unwrap_or(&list_id).to_string();
                 Some(DanhSachSite {
-                    site_id: site_id.clone(),
+                    site_id: site_id.to_owned(),
                     list_id,
                     ten,
                     web_url,
