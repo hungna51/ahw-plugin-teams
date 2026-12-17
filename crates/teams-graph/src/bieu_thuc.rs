@@ -147,6 +147,8 @@ fn dung(v: &Gt) -> Result<bool, KhongTinhDuoc> {
 }
 
 fn phep(ten: &str, a: &[Value], bc: &BoiCanh, sau: usize) -> Kq {
+    // SharePoint writes a function operator with brackets (`Date()`, `toDateString()`).
+    let ten = ten.strip_suffix("()").unwrap_or(ten);
     let tinh1 = |i: usize| {
         a.get(i)
             .map_or_else(|| khong("missing operand"), |x| gia_tri(x, bc, sau))

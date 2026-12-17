@@ -443,3 +443,16 @@ fn bg_58_a_formatter_shaped_like_the_real_one_colours_six_orders() {
         assert_eq!(mau_dong(&expr, &bc).as_deref(), want, "{row}");
     }
 }
+
+/// Found on a real list: SharePoint names its function operators with brackets.
+#[test]
+fn bg_51b_function_operators_may_carry_brackets() {
+    let none = json!({});
+    let day = op(
+        "toDateString()",
+        json!([op("Date()", json!(["2026-12-17T23:59:00Z"]))]),
+    );
+    let same = op("==", json!([day, op("toDateString()", json!(["@now"]))]));
+    assert_eq!(run(&same, &none), dung(true));
+    assert_eq!(run(&op("toString()", json!([3])), &none), chu("3"));
+}
