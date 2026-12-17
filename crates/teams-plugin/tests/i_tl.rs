@@ -400,3 +400,38 @@ fn i_gd_08b_rejects_mismatched_channel_invalid_column_and_surfaces_graph_error()
         "expected surfaced channel error: {screen_err}"
     );
 }
+
+/// The add-source form has no group box of its own: its command carries the group chosen
+/// above, so channel and list can never belong to another group.
+#[test]
+fn the_add_form_takes_the_chosen_group_from_its_command() {
+    let sv = setup_server();
+    let rig = Rig::new();
+    let screen = tab_json(
+        &rig,
+        &sv.url,
+        &["tab", "thiet-lap", "chon-nhom"],
+        &json!({"inputs": {"nhom": "g2"}}),
+    );
+    assert!(
+        screen.to_string().contains("\"thiet-lap\",\"them\",\"g2\""),
+        "the add command carries the chosen group: {screen}"
+    );
+    assert_eq!(
+        screen.to_string().matches("\"name\":\"nhom\"").count(),
+        1,
+        "only the change-group form has a group box: {screen}"
+    );
+
+    tab_json(
+        &rig,
+        &sv.url,
+        &["tab", "thiet-lap", "them", "g2"],
+        &json!({"inputs": {"ten": "TK", "kenh": "k2b", "danh_sach": "l2"}}),
+    );
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(rig.data().join("sources.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["nguon"][0]["nhom_id"], "g2");
+    assert_eq!(saved["nguon"][0]["list_id"], "l2");
+}
