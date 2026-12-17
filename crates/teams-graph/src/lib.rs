@@ -3,6 +3,7 @@
 //! The parsing modules were moved here from the OhtaTeams app and keep its
 //! Vietnamese identifiers.
 
+pub mod bieu_mau;
 pub mod cau_hinh;
 pub mod chat;
 pub mod dang_nhap;
