@@ -449,7 +449,7 @@ impl GraphClient {
     async fn danh_sach_cua_site(&self, site_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {
         let lists_js = self
             .get_json(YeuCau::get(&format!(
-                "/sites/{}/lists?$select=id,displayName,webUrl,system&$top=999",
+                "/sites/{}/lists?$select=id,displayName,webUrl,system,list&$top=999",
                 ma_hoa_site_id(site_id)
             )))
             .await?;
@@ -459,6 +459,12 @@ impl GraphClient {
             .into_iter()
             .flatten()
             .filter(|l| l.get("system").is_none_or(Value::is_null))
+            // Only plain lists people see: no document library, wiki or hidden list.
+            .filter(|l| {
+                let f = &l["list"];
+                f["template"].as_str().is_none_or(|t| t == "genericList")
+                    && f["hidden"].as_bool() != Some(true)
+            })
             .filter_map(|l| {
                 let list_id = l["id"].as_str()?.to_string();
                 let web_url = l["webUrl"].as_str().unwrap_or("").to_string();
