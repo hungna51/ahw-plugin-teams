@@ -442,8 +442,11 @@ impl GraphClient {
                     && x["ViewType"]
                         .as_str()
                         .is_some_and(|t| t.eq_ignore_ascii_case("html"))
-                    // Calendar, board and gallery views may be `HTML` and differ only here.
-                    && x["ViewType2"].as_str().is_none_or(str::is_empty)
+                    // Table views are `LISTFIXED` or `COMPACTLIST` (T0); calendar, board and
+                    // gallery views are other kinds.
+                    && x["ViewType2"]
+                        .as_str()
+                        .is_none_or(|t| t.is_empty() || t.to_ascii_uppercase().contains("LIST"))
             })
             .map(|x| CheDoSp {
                 id: chu(x, "Id"),
@@ -590,6 +593,15 @@ pub fn o_chu(v: &Value) -> String {
     }
 }
 
+/// The value of a column in a row. The title column `LinkTitle` is `Title` in a row (T0).
+fn gia_tri<'a>(r: &'a Value, c: &str) -> &'a Value {
+    if r[c].is_null() && c.starts_with("LinkTitle") {
+        &r["Title"]
+    } else {
+        &r[c]
+    }
+}
+
 /// Header of the cells, and the lines of the table with group headers (CX6).
 pub fn dung_bang(
     cot_xem: &[String],
@@ -603,7 +615,7 @@ pub fn dung_bang(
             .map_or(c.to_string(), |x| x.tieu_de.clone())
     };
     let rows = &rows[..rows.len().min(TOI_DA_DON)];
-    let o_cua = |r: &Value, c: &str| o_chu(&r[c]);
+    let o_cua = |r: &Value, c: &str| o_chu(gia_tri(r, c));
     let don = |r: &Value| Dong::Don {
         id: o_chu(&r["ID"]),
         o: cot_xem.iter().map(|c| o_cua(r, c)).collect(),
@@ -622,13 +634,24 @@ pub fn dung_bang(
         };
         let mut nhom_con: Vec<(String, Vec<&Value>)> = Vec::new();
         for r in rows {
-            let k = o_chu(&r[c.as_str()]);
+            let k = o_chu(gia_tri(r, c));
             match nhom_con.iter_mut().find(|(g, _)| *g == k) {
                 Some((_, v)) => v.push(r),
                 None => nhom_con.push((k, vec![r])),
             }
         }
         for (k, v) in nhom_con {
+            // SharePoint sends the size and the shown text of a group on its first row (T0).
+            let dem = v[0][format!("{c}.COUNT.group")]
+                .as_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(v.len());
+            let hien = v[0][format!("{c}.groupdisp")].as_str().unwrap_or("");
+            let k = if !hien.is_empty() {
+                hien.to_string()
+            } else {
+                k
+            };
             let k = if k.is_empty() {
                 "(Trống)".to_string()
             } else {
@@ -638,7 +661,7 @@ pub fn dung_bang(
                 "{}▼ {}: {k} ({})",
                 "— ".repeat(sau),
                 tieu(c),
-                v.len()
+                dem
             )));
             gom(&v, &nhom[1..], sau + 1, tieu, out, don);
         }
@@ -647,4 +670,45 @@ pub fn dung_bang(
     let mut out = Vec::new();
     gom(&ds, nhom, 0, &tieu_de, &mut out, &don);
     (cot_xem.iter().map(|c| tieu_de(c)).collect(), out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cot(ten: &str, tieu_de: &str) -> Cot {
+        Cot {
+            ten: ten.into(),
+            tieu_de: tieu_de.into(),
+            loai: "Text".into(),
+        }
+    }
+
+    /// T0: SharePoint answers the title column `LinkTitle` under the key `Title`.
+    #[test]
+    fn the_title_column_is_read_from_title() {
+        let cots = [cot("LinkTitle", "Mã"), cot("TT", "Trạng thái")];
+        let rows = [json!({"ID": "1", "Title": "AB-1", "TT": "X"})];
+        let (tieu, bang) = dung_bang(&["LinkTitle".into(), "TT".into()], &[], &cots, &rows);
+        assert_eq!(tieu, ["Mã", "Trạng thái"]);
+        assert_eq!(
+            bang,
+            [Dong::Don {
+                id: "1".into(),
+                o: vec!["AB-1".into(), "X".into()]
+            }]
+        );
+    }
+
+    /// T0: a group's size and shown text come with its first row.
+    #[test]
+    fn a_group_uses_the_size_and_text_sharepoint_sends() {
+        let cots = [cot("HAN", "Hạn")];
+        let rows = [
+            json!({"ID": "1", "HAN": "28/09/2026", "HAN.COUNT.group": "7", "HAN.groupdisp": "28/09/2026"}),
+            json!({"ID": "2", "HAN": "28/09/2026"}),
+        ];
+        let (_, bang) = dung_bang(&["HAN".into()], &["HAN".into()], &cots, &rows);
+        assert_eq!(bang[0], Dong::Nhom("▼ Hạn: 28/09/2026 (7)".into()));
+    }
 }
