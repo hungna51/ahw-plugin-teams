@@ -361,6 +361,8 @@ pub fn doc_ngay(s: &str) -> Option<DateTime<Local>> {
         "%Y-%m-%dT%H:%M:%SZ",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
+        // What a `datetime` field of a form sends (G13 item 25).
+        "%Y-%m-%dT%H:%M",
     ] {
         if let Ok(ndt) = NaiveDateTime::parse_from_str(s, fmt) {
             if fmt.ends_with('Z') {

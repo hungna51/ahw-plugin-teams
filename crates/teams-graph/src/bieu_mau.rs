@@ -493,6 +493,28 @@ pub async fn bieu_mau_cua_list(gc: &GraphClient, n: &Nguon) -> Result<MoTaBieuMa
     bieu_mau_tai(gc, n, &thu_muc, SystemTime::now()).await
 }
 
+/// Whether the account may edit item `id`: the EditListItems bit of its effective permissions.
+/// An error means the right could not be read (G13 item 21).
+pub async fn co_quyen_sua(gc: &GraphClient, n: &Nguon, id: &str) -> Result<bool, LoiTeams> {
+    let (scope, web) = web_cua_list(&n.list_url)?;
+    let url = format!(
+        "{web}/_api/web/lists(guid'{}')/items({})/effectiveBasePermissions",
+        n.list_id,
+        urlencoding::encode(id)
+    );
+    let yc = YeuCau {
+        accept: Some(NOMETADATA),
+        ..YeuCau::get(&url).scope(&scope)
+    };
+    let v: Value = serde_json::from_str(&gc.get_json(yc).await?).map_err(|e| loi(e.to_string()))?;
+    // SharePoint sends the words as numbers, or as text in the older format.
+    let thap = v["Low"]
+        .as_u64()
+        .or_else(|| v["Low"].as_str()?.parse().ok())
+        .ok_or_else(|| loi("SharePoint không trả quyền của mục"))?;
+    Ok(thap & 0x4 != 0)
+}
+
 /// Forgets the format of a list, so the next read asks SharePoint again.
 pub fn quen_bieu_mau_tai(thu_muc: &Path, list_id: &str) {
     let _ = std::fs::remove_file(tep_nho(thu_muc, list_id));

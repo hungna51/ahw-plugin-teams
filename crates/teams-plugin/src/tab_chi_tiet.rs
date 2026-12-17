@@ -2,10 +2,12 @@
 //! displays columns, editable role fields, local-cached thread images/cards/files,
 //! compose reply, and attachment upload/download, all using the selected account.
 
+use crate::form_don::{VaoForm, dung_form, mo_ta_du_phong};
 use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin, lay_inputs, o_chu};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use teams_graph::bieu_mau::{MoTaBieuMau, bieu_mau_cua_list, co_quyen_sua, quen_bieu_mau};
 use teams_graph::cau_hinh::CauHinh;
 use teams_graph::chat::ten_tep_khong_trung;
 use teams_graph::ghi::ThanhVien;
@@ -30,6 +32,12 @@ struct DuLieuChiTiet<'a> {
     chuoi_err: Option<&'a str>,
     tep: &'a Result<Vec<TepDinhKem>, String>,
     thanh_vien: &'a Result<Vec<ThanhVien>, String>,
+    /// The format of the list as SharePoint shows an item; the error if it could not be read.
+    mo_ta: &'a Result<MoTaBieuMau, String>,
+    /// Whether the account may edit this item; the error if that could not be read.
+    duoc_sua: &'a Result<bool, String>,
+    /// The file `mo-tep` just opened: its name and where it is.
+    da_mo: Option<&'a (String, PathBuf)>,
     don_id: String,
     thong_bao: Option<String>,
 }
@@ -268,59 +276,6 @@ fn tao_o_sua(
     inputs
 }
 
-fn bang_cot(don: &DonTeams, cots: &[CotList]) -> Vec<Value> {
-    let mut seen = HashSet::new();
-    let mut rows = vec![
-        json!(["ID", don.id]),
-        json!(["Mã đơn", don.title]),
-        json!([
-            "Hạn",
-            don.han
-                .map(|h| h.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
-        ]),
-        json!(["Trạng thái", don.trang_thai]),
-        json!(["Độ khó", don.do_kho]),
-        json!(["Người làm", don.trien_khai]),
-        json!(["Người check", don.check]),
-    ];
-    for c in cots {
-        if c.ten.starts_with("teamsConversationMetadata")
-            || c.ten.starts_with('_')
-            || !seen.insert(c.tieu_de.clone())
-        {
-            continue;
-        }
-        if matches!(
-            c.tieu_de.as_str(),
-            "Mã đơn"
-                | "Tiêu đề"
-                | "Title"
-                | "ID"
-                | "Hạn"
-                | "Trạng thái"
-                | "Độ khó"
-                | "Người làm"
-                | "Người check"
-        ) {
-            continue;
-        }
-        let val = don
-            .tho
-            .get(&c.ten)
-            .map(|v| match v {
-                Value::String(s) => s.clone(),
-                Value::Null => String::new(),
-                other => other.to_string(),
-            })
-            .unwrap_or_default();
-        if !val.is_empty() {
-            rows.push(json!([c.tieu_de, val]));
-        }
-    }
-    rows
-}
-
 fn dung_thread_json(tin: &[TinNhan], anh_cuc_bo: &[Vec<String>]) -> (Vec<Value>, Option<String>) {
     let tong = tin.len();
     let (hien, ghi_chu) = if tong > MAX_TIN_TRONG_CHUOI {
@@ -371,6 +326,83 @@ fn dung_thread_json(tin: &[TinNhan], anh_cuc_bo: &[Vec<String>]) -> (Vec<Value>,
         })
         .collect();
     (msgs, ghi_chu)
+}
+
+async fn tim_tep(
+    gc: &GraphClient,
+    nguon: &Nguon,
+    don_id: &str,
+    duong_dan: &str,
+) -> Result<TepDinhKem, String> {
+    gc.tep_cua_don(nguon, don_id)
+        .await
+        .map_err(|e| e.msg())?
+        .into_iter()
+        .find(|t| t.duong_dan == duong_dan)
+        .ok_or_else(|| format!("Không tìm thấy tệp `{duong_dan}` trên đơn."))
+}
+
+fn ten_tep_cua(tep: &TepDinhKem) -> Result<&str, String> {
+    Path::new(&tep.ten)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("Tên tệp không hợp lệ: {}", tep.ten))
+}
+
+/// Downloads an attachment into the download folder: its name, where it is, and whether it was
+/// downloaded now. With `dung_lai`, a file of that name and size that is already there stays.
+async fn tai_ve(
+    gc: &GraphClient,
+    nguon: &Nguon,
+    tep: &TepDinhKem,
+    data_dir: &Path,
+    dung_lai: bool,
+) -> Result<(String, PathBuf, bool), String> {
+    let dich_dir = thu_muc_tai(data_dir);
+    if dung_lai {
+        let co = dich_dir.join(ten_tep_cua(tep)?);
+        if let Ok(m) = std::fs::metadata(&co)
+            && m.is_file()
+            && let Ok((dai, _)) = gc.thong_tin_tep(nguon, tep).await
+            && dai == m.len()
+        {
+            return Ok((ten_tep_cua(tep)?.to_string(), co, false));
+        }
+    }
+    let bytes = gc.tai_tep(nguon, tep).await.map_err(|e| e.msg())?;
+    std::fs::create_dir_all(&dich_dir)
+        .map_err(|e| format!("Không tạo được thư mục tải `{}`: {e}", dich_dir.display()))?;
+    let ten_tep = ten_tep_cua(tep)?;
+    let da_co: Vec<String> = std::fs::read_dir(&dich_dir)
+        .map_err(|e| format!("Không đọc được thư mục tải `{}`: {e}", dich_dir.display()))?
+        .filter_map(|e| e.ok()?.file_name().to_str().map(String::from))
+        .collect();
+    let ten_luu = ten_tep_khong_trung(ten_tep, &da_co);
+    let dich = dich_dir.join(&ten_luu);
+    std::fs::write(&dich, &bytes)
+        .map_err(|e| format!("Không ghi được `{}`: {e}", dich.display()))?;
+    Ok((ten_luu, dich, true))
+}
+
+/// `mo-tep`: the attachment is in the download folder, downloaded only if it is not there yet.
+async fn mo_tep(
+    gc: &GraphClient,
+    nguon: &Nguon,
+    don_id: &str,
+    file: &str,
+    data_dir: &Path,
+) -> Result<(String, String, PathBuf), String> {
+    if file.is_empty() {
+        return Err("Thiếu tệp cần mở (`file`).".into());
+    }
+    let tep = tim_tep(gc, nguon, don_id, file).await?;
+    let (ten, dich, moi) = tai_ve(gc, nguon, &tep, data_dir, true).await?;
+    let tb = if moi {
+        format!("Đã tải `{ten}` vào `{}`.", dich.display())
+    } else {
+        format!("Tệp `{ten}` đã có ở `{}`, không tải lại.", dich.display())
+    };
+    Ok((tb, ten, dich))
 }
 
 async fn thuc_hien_hanh_dong(
@@ -472,34 +504,28 @@ async fn thuc_hien_hanh_dong(
             if chon.is_empty() {
                 return Err("Hãy chọn tệp cần tải.".into());
             }
-            let ds = rt_gc
-                .tep_cua_don(nguon, don_id)
-                .await
-                .map_err(|e| e.msg())?;
-            let tep = ds
-                .into_iter()
-                .find(|t| t.duong_dan == chon)
-                .ok_or_else(|| format!("Không tìm thấy tệp `{chon}` trên đơn."))?;
-            let bytes = rt_gc.tai_tep(nguon, &tep).await.map_err(|e| e.msg())?;
-            let dich_dir = thu_muc_tai(data_dir);
-            std::fs::create_dir_all(&dich_dir)
-                .map_err(|e| format!("Không tạo được thư mục tải `{}`: {e}", dich_dir.display()))?;
-            let ten_tep = Path::new(&tep.ten)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| format!("Tên tệp không hợp lệ: {}", tep.ten))?;
-            let da_co: Vec<String> = std::fs::read_dir(&dich_dir)
-                .map_err(|e| format!("Không đọc được thư mục tải `{}`: {e}", dich_dir.display()))?
-                .filter_map(|e| e.ok()?.file_name().to_str().map(String::from))
-                .collect();
-            let ten_luu = ten_tep_khong_trung(ten_tep, &da_co);
-            let dich = dich_dir.join(&ten_luu);
-            std::fs::write(&dich, &bytes)
-                .map_err(|e| format!("Không ghi được `{}`: {e}", dich.display()))?;
+            let tep = tim_tep(rt_gc, nguon, don_id, chon).await?;
+            let (ten_luu, dich, _) = tai_ve(rt_gc, nguon, &tep, data_dir, false).await?;
             Ok(Some(format!(
                 "Đã tải `{ten_luu}` vào `{}`.",
                 dich.display()
             )))
+        }
+        Some("luu") => {
+            let mut ts = Map::new();
+            ts.insert("cot".into(), Value::Object(inputs.clone()));
+            crate::ghi::luu_cot(rt_gc, nguon, don_id, &ts)
+                .await
+                .map_err(|e| e.msg())?;
+            Ok(Some(format!(
+                "Đã lưu đơn bởi tài khoản `{}`.",
+                rt_gc.tai_khoan().nhan
+            )))
+        }
+        Some("lam-moi") => {
+            // The refresh button always reads the format of the list again (G13 N4).
+            quen_bieu_mau(&nguon.list_id);
+            Ok(None)
         }
         Some("dinh-tep") => {
             let path = o_chu(inputs, "tep");
@@ -537,9 +563,38 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
     if let Err(err_tep) = dl.tep {
         dau_chu.push_str(&format!("\nLỗi đọc tệp đính kèm: {err_tep}"));
     }
+    match dl.duoc_sua {
+        Ok(false) => dau_chu.push_str(&format!(
+            "\nChỉ xem: tài khoản `{tk_nhan}` không có quyền sửa đơn này."
+        )),
+        Err(e) => dau_chu.push_str(&format!(
+            "\nChỉ xem: Không đọc được quyền sửa của đơn ({e})."
+        )),
+        Ok(true) => {}
+    }
+    let du_phong;
+    let mo_ta = match dl.mo_ta {
+        Ok(m) => m,
+        Err(e) => {
+            dau_chu.push_str(&format!(
+                "\nKhông đọc được định dạng biểu mẫu của danh sách ({e}); các cột hiện theo thứ tự mặc định."
+            ));
+            du_phong = mo_ta_du_phong(dl.cots);
+            &du_phong
+        }
+    };
+    let form = dung_form(&VaoForm {
+        nguon: dl.nguon,
+        tai_khoan: tk_nhan,
+        don: dl.don,
+        cots: dl.cots,
+        mo_ta,
+        tep: dl.tep.as_deref().ok(),
+        thanh_vien: dl.thanh_vien,
+        duoc_sua: *dl.duoc_sua.as_ref().unwrap_or(&false),
+    });
 
     let o_sua = tao_o_sua(dl.nguon, dl.cots, dl.don, dl.thanh_vien);
-    let cot_rows = bang_cot(dl.don, dl.cots);
     let (thread_msgs, cat_chu) = dung_thread_json(dl.tin, dl.anh_cuc_bo);
 
     let mut thread_title = "Chuỗi tin nhắn".to_string();
@@ -602,7 +657,9 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
     }
     let file_rows: Vec<Value> = tep_ds.iter().map(|t| json!([t.ten, t.duong_dan])).collect();
 
-    let mut thong_tin_actions = vec![
+    // The account, refresh and edit buttons sit at the end of the screen; "Sửa đơn" stays as the
+    // fallback way to edit (G13 item 24, option a).
+    let mut actions = vec![
         json!({
             "label": "Đổi tài khoản",
             "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "doi-tk", don_id],
@@ -613,67 +670,61 @@ fn dung_man_hinh(dl: &DuLieuChiTiet<'_>) -> Value {
         }),
         json!({
             "label": "Làm mới",
-            "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, don_id],
+            "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "lam-moi", don_id],
             "timeout_s": 60
         }),
     ];
     if !o_sua.is_empty() {
-        thong_tin_actions.push(json!({
+        actions.push(json!({
             "label": "Sửa đơn",
             "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "sua", don_id],
             "timeout_s": 60,
             "inputs": o_sua
         }));
     }
+    actions.push(json!({
+        "label": "Quay lại danh sách đơn",
+        "command": ["teams-plugin.exe", "tab", "don", nguon_ten, tk_nhan],
+        "timeout_s": 60
+    }));
 
-    json!({
-        "view": "sections",
-        "sections": [
-            {
-                "title": "Thông tin & Sửa đơn",
-                "view": "text",
-                "text": dau_chu,
-                "actions": thong_tin_actions
-            },
-            {
-                "title": "Cột của đơn",
-                "view": "table",
-                "columns": ["Cột", "Giá trị"],
-                "rows": cot_rows
-            },
-            {
-                "title": "Tệp đính kèm",
-                "view": "table",
-                "columns": ["Tên tệp", "Đường dẫn trên site"],
-                "rows": file_rows,
-                "actions": file_actions
-            },
-            {
-                "title": thread_title,
-                "view": "thread",
-                "messages": thread_msgs,
-                "actions": [
-                    {
-                        "label": "Gửi tin",
-                        "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "gui-tin", don_id],
-                        "timeout_s": 120,
-                        "inputs": [
-                            { "name": "noi_dung", "label": "Nội dung", "kind": "multiline", "required": true },
-                            tag_input,
-                            { "name": "tep", "label": "Tệp kèm", "kind": "file" }
-                        ]
-                    }
-                ]
-            }
-        ],
+    let mut sections = vec![
+        form,
+        json!({ "title": "Tài khoản và thông báo", "view": "text", "text": dau_chu }),
+    ];
+    // A path the app opens in the Files pane (G8 item 40).
+    if let Some((ten, dich)) = dl.da_mo.filter(|(_, d)| d.is_absolute()) {
+        sections.push(json!({
+            "title": "Tệp vừa mở",
+            "view": "thread",
+            "messages": [{ "text": ten, "files": [{ "name": ten, "path": dich }] }]
+        }));
+    }
+    sections.push(json!({
+        "title": "Tệp đính kèm",
+        "view": "table",
+        "columns": ["Tên tệp", "Đường dẫn trên site"],
+        "rows": file_rows,
+        "actions": file_actions
+    }));
+    sections.push(json!({
+        "title": thread_title,
+        "view": "thread",
+        "messages": thread_msgs,
         "actions": [
             {
-                "label": "Quay lại danh sách đơn",
-                "command": ["teams-plugin.exe", "tab", "don", nguon_ten, tk_nhan],
-                "timeout_s": 60
+                "label": "Gửi tin",
+                "command": ["teams-plugin.exe", "tab", "chi-tiet", nguon_ten, tk_nhan, "gui-tin", don_id],
+                "timeout_s": 120,
+                "inputs": [
+                    { "name": "noi_dung", "label": "Nội dung", "kind": "multiline", "required": true },
+                    tag_input,
+                    { "name": "tep", "label": "Tệp kèm", "kind": "file" }
+                ]
             }
         ]
-    })
+    }));
+    json!({ "view": "sections", "sections": sections, "actions": actions })
 }
 
 pub fn chay(args: &[&str]) -> Result<Value, String> {
@@ -711,9 +762,17 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         .map_err(|e| e.msg())?;
     let rt = runtime()?;
 
-    let thong_bao = rt.block_on(thuc_hien_hanh_dong(
-        &gc, nguon, don_id, hanh_dong, &inputs, &data_dir,
-    ))?;
+    let mut da_mo = None;
+    let thong_bao = if hanh_dong == Some("mo-tep") {
+        let file = stdin.get("file").and_then(Value::as_str).unwrap_or("");
+        let (tb, ten, dich) = rt.block_on(mo_tep(&gc, nguon, don_id, file, &data_dir))?;
+        da_mo = Some((ten, dich));
+        Some(tb)
+    } else {
+        rt.block_on(thuc_hien_hanh_dong(
+            &gc, nguon, don_id, hanh_dong, &inputs, &data_dir,
+        ))?
+    };
 
     let (cots, don) = rt
         .block_on(gc.tai_mot_don(nguon, don_id))
@@ -722,6 +781,12 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         .block_on(gc.tep_cua_don(nguon, don_id))
         .map_err(|e| e.msg());
     let thanh_vien = rt.block_on(gc.thanh_vien_kenh(nguon)).map_err(|e| e.msg());
+    let mo_ta = rt
+        .block_on(bieu_mau_cua_list(&gc, nguon))
+        .map_err(|e| e.msg());
+    let duoc_sua = rt
+        .block_on(co_quyen_sua(&gc, nguon, don_id))
+        .map_err(|e| e.msg());
     let (tin, anh_cuc_bo, chuoi_err) = match rt.block_on(gc.tai_chuoi(nguon, &don)) {
         Ok(ds) => {
             let anh = rt.block_on(tai_anh_cuc_bo(&gc, nguon, &data_dir, don_id, &ds));
@@ -741,6 +806,9 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         chuoi_err: chuoi_err.as_deref(),
         tep: &tep,
         thanh_vien: &thanh_vien,
+        mo_ta: &mo_ta,
+        duoc_sua: &duoc_sua,
+        da_mo: da_mo.as_ref(),
         don_id: don_id.to_string(),
         thong_bao,
     }))
