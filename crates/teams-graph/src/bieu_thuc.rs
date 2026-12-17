@@ -167,7 +167,9 @@ fn phep(ten: &str, a: &[Value], bc: &BoiCanh, sau: usize) -> Kq {
             dung_ket(eq == (ten == "=="))
         }
         ("<" | ">" | "<=" | ">=", 2) => {
-            let o = so_sanh(&tinh1(0)?, &tinh1(1)?)?;
+            let Some(o) = so_sanh(&tinh1(0)?, &tinh1(1)?)? else {
+                return dung_ket(false);
+            };
             dung_ket(match ten {
                 "<" => o.is_lt(),
                 ">" => o.is_gt(),
@@ -204,13 +206,27 @@ fn phep(ten: &str, a: &[Value], bc: &BoiCanh, sau: usize) -> Kq {
             _ => khong("toLowerCase needs text"),
         },
         ("toString", 1) => Ok(Gt::Chu(ra_chu(&tinh1(0)?))),
-        ("Date", 1) => Ok(Gt::Ngay(ra_ngay(&tinh1(0)?)?)),
-        ("toDateString", 1) => {
-            let d = ra_ngay(&tinh1(0)?)?;
-            Ok(Gt::Ngay(d.date().and_hms_opt(0, 0, 0).unwrap_or(d)))
-        }
+        ("Date", 1) => Ok(ngay_hoac_khong(&tinh1(0)?)?),
+        ("toDateString", 1) => match ngay_hoac_khong(&tinh1(0)?)? {
+            Gt::Ngay(d) => Ok(Gt::Ngay(d.date().and_hms_opt(0, 0, 0).unwrap_or(d))),
+            khong_phai_ngay => Ok(khong_phai_ngay),
+        },
         _ => khong(format!("operator {ten}")),
     }
+}
+
+/// `Date(x)`: the date, or NaN for an empty text, which is how JavaScript reads it and then
+/// every comparison with it is false.
+fn ngay_hoac_khong(v: &Gt) -> Kq {
+    match v {
+        Gt::Chu(t) if t.trim().is_empty() => Ok(Gt::So(f64::NAN)),
+        Gt::So(n) if n.is_nan() => Ok(Gt::So(f64::NAN)),
+        other => Ok(Gt::Ngay(ra_ngay(other)?)),
+    }
+}
+
+fn la_nan(v: &Gt) -> bool {
+    matches!(v, Gt::So(n) if n.is_nan())
 }
 
 fn ra_chu(v: &Gt) -> String {
@@ -254,6 +270,9 @@ fn ra_so(v: &Gt) -> Option<f64> {
 }
 
 fn bang(a: &Gt, b: &Gt) -> Result<bool, KhongTinhDuoc> {
+    if la_nan(a) || la_nan(b) {
+        return Ok(false);
+    }
     Ok(match (a, b) {
         (Gt::Chu(x), Gt::Chu(y)) => x == y,
         (Gt::Dung(x), Gt::Dung(y)) => x == y,
@@ -265,12 +284,15 @@ fn bang(a: &Gt, b: &Gt) -> Result<bool, KhongTinhDuoc> {
     })
 }
 
-fn so_sanh(a: &Gt, b: &Gt) -> Result<std::cmp::Ordering, KhongTinhDuoc> {
+fn so_sanh(a: &Gt, b: &Gt) -> Result<Option<std::cmp::Ordering>, KhongTinhDuoc> {
+    if la_nan(a) || la_nan(b) {
+        return Ok(None);
+    }
     if matches!(a, Gt::Ngay(_)) || matches!(b, Gt::Ngay(_)) {
-        return Ok(ra_ngay(a)?.cmp(&ra_ngay(b)?));
+        return Ok(Some(ra_ngay(a)?.cmp(&ra_ngay(b)?)));
     }
     match (ra_so(a), ra_so(b)) {
-        (Some(x), Some(y)) => x.partial_cmp(&y).map_or_else(|| khong("NaN"), Ok),
+        (Some(x), Some(y)) => Ok(x.partial_cmp(&y)),
         _ => khong("cannot order these"),
     }
 }

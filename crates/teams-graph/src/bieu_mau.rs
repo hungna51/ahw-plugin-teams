@@ -36,6 +36,10 @@ const BANG_MAU: &[(&str, &str)] = &[
     ("Purple", "#B79AE0"),
     ("Blue", "#7FB2F0"),
     ("Gray", "#C8C6C4"),
+    // Seen on a real list; the shades are estimates, not Microsoft's own.
+    ("LightPurple", "#D9C9F0"),
+    ("Mauve", "#D8B4C8"),
+    ("Peach", "#FFCBA4"),
 ];
 
 fn loi(s: impl Into<String>) -> LoiTeams {
