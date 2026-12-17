@@ -456,3 +456,37 @@ fn bg_51b_function_operators_may_carry_brackets() {
     assert_eq!(run(&same, &none), dung(true));
     assert_eq!(run(&op("toString()", json!([3])), &none), chu("3"));
 }
+
+/// Found on a real list: an empty date is not an error; every comparison with it is false.
+#[test]
+fn bg_51c_an_empty_date_compares_false_and_does_not_break() {
+    let row = json!({ "HAN": "" });
+    for o in ["<", ">", "<=", ">=", "=="] {
+        let e = op(
+            o,
+            json!([
+                op("Date()", json!(["[$HAN]"])),
+                op("Date()", json!(["@now"]))
+            ]),
+        );
+        assert_eq!(run(&e, &row), dung(false), "{o}");
+    }
+    let ne = op(
+        "!=",
+        json!([
+            op("Date()", json!(["[$HAN]"])),
+            op("Date()", json!(["@now"]))
+        ]),
+    );
+    assert_eq!(run(&ne, &row), dung(true));
+    let day = op("toDateString()", json!([op("Date()", json!(["[$HAN]"]))]));
+    assert_eq!(run(&op("<", json!([day, "@now"])), &row), dung(false));
+}
+
+/// Found on a real list: these class names are in use.
+#[test]
+fn bg_55b_the_colours_seen_on_a_real_list_are_known() {
+    for ten in ["Gold", "LightBlue", "LightPurple", "Mauve", "Peach"] {
+        assert!(mau_theo_ten(ten).is_some(), "{ten}");
+    }
+}
