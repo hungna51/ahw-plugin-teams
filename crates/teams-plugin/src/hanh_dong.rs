@@ -101,7 +101,9 @@ fn chon_nguon<'a>(so: &'a SoNguon, ts: &Map<String, Value>) -> Result<&'a Nguon,
     match (chu(ts, "nguon"), so.nguon.as_slice()) {
         (Some(ten), _) => so.tim(ten),
         (None, [mot]) => Ok(mot),
-        (None, []) => Err("Chưa khai nguồn nào. Thêm trong tab Thiết lập.".into()),
+        (None, []) => {
+            Err("Chưa khai nguồn nào. Thêm trong tab Thiết lập (Cài đặt › Plugin › Teams).".into())
+        }
         (None, _) => Err("Thiếu tham số `nguon`: có nhiều hơn một nguồn".into()),
     }
 }
@@ -114,7 +116,7 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
     };
     let nhan = chu(ts, "tai_khoan")
         .or(mac_dinh.as_deref())
-        .ok_or_else(|| format!("Chưa chọn tài khoản mặc định cho {cho}. Chọn trong tab Tài khoản, hoặc truyền `tai_khoan`."))?;
+        .ok_or_else(|| format!("Chưa chọn tài khoản mặc định cho {cho}. Chọn trong tab Tài khoản (Cài đặt › Plugin › Teams), hoặc truyền `tai_khoan`."))?;
     so.tim(nhan).cloned()
 }
 

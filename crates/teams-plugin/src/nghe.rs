@@ -378,7 +378,7 @@ impl Nghe {
             Some(nhan)
         };
         let nhan =
-            nhan.ok_or("Chưa chọn tài khoản mặc định cho workflow. Chọn trong tab Tài khoản.")?;
+            nhan.ok_or("Chưa chọn tài khoản mặc định cho workflow. Chọn trong tab Tài khoản (Cài đặt › Plugin › Teams).")?;
         so.tim(nhan).cloned()
     }
 

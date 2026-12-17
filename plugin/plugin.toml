@@ -184,11 +184,15 @@ command = ["teams-plugin.exe", "tab", "don"]
 name = "tai-khoan"
 title = "Tài khoản"
 command = ["teams-plugin.exe", "tab", "tai-khoan"]
+# Shown in the plugin's settings page, not in the left bar (AHW with tab `place`).
+place = "settings"
 
 [[tab]]
 name = "thiet-lap"
 title = "Thiết lập"
 command = ["teams-plugin.exe", "tab", "thiet-lap"]
+# Shown in the plugin's settings page, not in the left bar (AHW with tab `place`).
+place = "settings"
 
 [[tab]]
 name = "kho"

@@ -85,7 +85,7 @@ impl Nguon {
     pub fn cot(&self, vai: Vai) -> Result<&str, String> {
         self.vai.get(&vai).map(String::as_str).ok_or_else(|| {
             format!(
-                "Nguồn `{}` chưa gán cột cho vai {vai}. Gán trong tab Thiết lập.",
+                "Nguồn `{}` chưa gán cột cho vai {vai}. Gán trong tab Thiết lập (Cài đặt › Plugin › Teams).",
                 self.ten
             )
         })
@@ -147,7 +147,7 @@ impl SoNguon {
         self.nguon.iter().find(|n| n.ten == ten).ok_or_else(|| {
             let co: Vec<&str> = self.nguon.iter().map(|n| n.ten.as_str()).collect();
             if co.is_empty() {
-                format!("Không có nguồn `{ten}`: chưa khai nguồn nào. Thêm trong tab Thiết lập.")
+                format!("Không có nguồn `{ten}`: chưa khai nguồn nào. Thêm trong tab Thiết lập (Cài đặt › Plugin › Teams).")
             } else {
                 format!("Không có nguồn `{ten}`. Nguồn hiện có: {}", co.join(", "))
             }
