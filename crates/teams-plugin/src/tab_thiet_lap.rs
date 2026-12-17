@@ -5,7 +5,11 @@ use crate::tab_don::{doc_stdin, lay_inputs, o_chu};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use teams_graph::cau_hinh::CauHinh;
-use teams_graph::don::DanhSachSite;
+use teams_graph::don::{DanhSachSite, TabList};
+
+/// Value prefix of a pinned-tab choice: `tab:<channel id><SEP><list url>`.
+const TAB: &str = "tab:";
+const SEP: char = '\u{1f}';
 use teams_graph::graph_client::GraphClient;
 use teams_graph::models::CotList;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
@@ -39,6 +43,7 @@ struct ViewThietLap<'a> {
     nhom_chon: &'a str,
     kenh_ds: &'a [(String, String)],
     list_ds: &'a [DanhSachSite],
+    tab_ds: &'a [TabList],
     nguon_chon: Option<&'a Nguon>,
     cots: &'a [CotList],
     thong_bao: Option<&'a str>,
@@ -52,6 +57,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
     let nhom_chon = v.nhom_chon;
     let kenh_ds = v.kenh_ds;
     let list_ds = v.list_ds;
+    let tab_ds = v.tab_ds;
     let nguon_chon = v.nguon_chon;
     let cots = v.cots;
     let thong_bao = v.thong_bao;
@@ -96,10 +102,29 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
         .iter()
         .map(|(id, ten)| json!({ "value": id, "label": ten }))
         .collect();
-    let list_choices: Vec<Value> = list_ds
+    // Lists pinned as tabs come first, named "channel › tab" and carrying their channel, so a
+    // list is never paired with a channel it is not pinned in. Root-site lists pinned nowhere
+    // follow.
+    let mut list_choices: Vec<Value> = tab_ds
         .iter()
-        .map(|l| json!({ "value": l.list_id, "label": l.ten }))
+        .map(|t| {
+            json!({
+                "value": format!("{TAB}{}{SEP}{}", t.kenh_id, t.url),
+                "label": format!("{} › {}", t.kenh_ten, t.ten)
+            })
+        })
         .collect();
+    let ghim = |l: &DanhSachSite| {
+        let u = |s: &str| {
+            urlencoding::decode(s)
+                .map(|d| d.trim_end_matches('/').to_lowercase())
+                .unwrap_or_default()
+        };
+        tab_ds.iter().any(|t| u(&t.url) == u(&l.web_url))
+    };
+    list_choices.extend(list_ds.iter().filter(|l| !ghim(l)).map(
+        |l| json!({ "value": l.list_id, "label": format!("{} (chưa ghim vào kênh)", l.ten) }),
+    ));
 
     let mut them_actions = Vec::new();
     if !nhom_choices.is_empty() {
@@ -113,6 +138,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
         }));
     }
     if !nhom_choices.is_empty() && !kenh_choices.is_empty() && !list_choices.is_empty() {
+        let list_mac_dinh = list_choices[0]["value"].clone();
         them_actions.push(json!({
             "label": "Thêm nguồn",
             // The group is the one chosen above: channels and lists below belong to it.
@@ -120,8 +146,8 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
             "timeout_s": 60,
             "inputs": [
                 { "name": "ten", "label": format!("Tên nguồn (nhóm {ten_nhom_chon})"), "kind": "text", "required": true },
-                { "name": "kenh", "label": "Kênh", "kind": "choice", "choices": kenh_choices, "default": kenh_ds[0].0 },
-                { "name": "danh_sach", "label": "Danh sách", "kind": "choice", "choices": list_choices, "default": list_ds[0].list_id }
+                { "name": "danh_sach", "label": "Danh sách", "kind": "choice", "choices": list_choices, "default": list_mac_dinh },
+                { "name": "kenh", "label": "Kênh (chỉ cho danh sách chưa ghim; danh sách ghim dùng kênh của nó)", "kind": "choice", "choices": kenh_choices, "default": kenh_ds[0].0 }
             ]
         }));
     }
@@ -132,7 +158,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
         "text": if nhom_ds.is_empty() {
             format!("{chao}\nChưa tải được danh sách nhóm Teams.")
         } else {
-            format!("{chao}\nNhóm đang chọn: {ten_nhom_chon} ({} kênh, {} danh sách).\nMuốn thêm nguồn của nhóm khác: chọn nhóm rồi bấm Đổi nhóm trước.", kenh_ds.len(), list_ds.len())
+            format!("{chao}\nNhóm đang chọn: {ten_nhom_chon} ({} kênh, {} danh sách ghim, {} danh sách của site gốc).\nMuốn thêm nguồn của nhóm khác: chọn nhóm rồi bấm Đổi nhóm trước.", kenh_ds.len(), tab_ds.len(), list_ds.len())
         }
     });
     if !them_actions.is_empty() {
@@ -262,9 +288,30 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             };
             let kenh = o_chu(&inputs, "kenh");
             let list_id = o_chu(&inputs, "danh_sach");
-            if nhom.is_empty() || kenh.is_empty() || list_id.is_empty() {
+            let ghim = list_id.starts_with(TAB);
+            if nhom.is_empty() || list_id.is_empty() || (kenh.is_empty() && !ghim) {
                 return Err("Hãy chọn đủ nhóm, kênh và danh sách.".into());
             }
+            let (kenh, picked) =
+                if let Some((k, url)) = list_id.strip_prefix(TAB).and_then(|r| r.split_once(SEP)) {
+                    // A pinned tab: its own channel, its list found through its URL.
+                    (
+                        k,
+                        rt.block_on(gc_ref.list_theo_url(url))
+                            .map_err(|e| e.msg())?,
+                    )
+                } else {
+                    let lists = rt
+                        .block_on(gc_ref.danh_sach_cua_nhom(nhom))
+                        .map_err(|e| e.msg())?;
+                    let picked = lists
+                        .into_iter()
+                        .find(|l| l.list_id == list_id)
+                        .ok_or_else(|| {
+                            format!("Không tìm thấy danh sách `{list_id}` trong nhóm `{nhom}`.")
+                        })?;
+                    (kenh, picked)
+                };
             chon_nhom_id = nhom.to_string();
             let channels = rt
                 .block_on(gc_ref.kenh_cua_nhom(nhom))
@@ -274,15 +321,6 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
                     "Kênh `{kenh}` không thuộc nhóm `{nhom}`. Hãy bấm Đổi nhóm trước khi thêm nguồn."
                 ));
             }
-            let lists = rt
-                .block_on(gc_ref.danh_sach_cua_nhom(nhom))
-                .map_err(|e| e.msg())?;
-            let picked = lists
-                .into_iter()
-                .find(|l| l.list_id == list_id)
-                .ok_or_else(|| {
-                    format!("Không tìm thấy danh sách `{list_id}` trong nhóm `{nhom}`.")
-                })?;
             so_nguon.them(Nguon {
                 ten: ten.to_string(),
                 nhom_id: nhom.to_string(),
@@ -350,6 +388,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     let mut nhom_ds = Vec::new();
     let mut kenh_ds = Vec::new();
     let mut list_ds = Vec::new();
+    let mut tab_ds = Vec::new();
     let nguon_chon = if !chon_nguon_ten.is_empty() {
         so_nguon.nguon.iter().find(|n| n.ten == chon_nguon_ten)
     } else {
@@ -376,6 +415,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
                 Ok(ds) => list_ds = ds,
                 Err(e) => errs.push(format!("Lỗi đọc danh sách đơn: {}", e.msg())),
             }
+            tab_ds = rt.block_on(gc_ref.tab_list_cua_nhom(&chon_nhom_id, &kenh_ds));
         }
         if let Some(n) = nguon_chon {
             match rt.block_on(gc_ref.cot_cua_list(&n.site_id, &n.list_id)) {
@@ -395,6 +435,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         nhom_chon: &chon_nhom_id,
         kenh_ds: &kenh_ds,
         list_ds: &list_ds,
+        tab_ds: &tab_ds,
         nguon_chon,
         cots: &cots,
         thong_bao: thong_bao.as_deref(),

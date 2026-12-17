@@ -436,10 +436,10 @@ fn the_add_form_takes_the_chosen_group_from_its_command() {
     assert_eq!(saved["nguon"][0]["list_id"], "l2");
 }
 
-/// A list pinned as a tab in a channel but kept in another site is offered with the lists of
-/// the team's root site.
+/// Lists pinned as channel tabs are offered as "channel › tab" and carry their channel; adding
+/// one finds its list through its URL, even in another site, and keeps the tab's channel.
 #[test]
-fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
+fn a_list_pinned_as_a_channel_tab_is_offered_with_its_channel_and_added() {
     let token = route(
         "POST /tenant/oauth2/v2.0/token",
         "200 OK",
@@ -450,6 +450,11 @@ fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
             "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All"
         }),
     );
+    let fb = json!({"entry": {"sharePoint": {"byPath": {"list": "/sites/VN/Lists/DonVN"}}}});
+    let content = format!(
+        "https://contoso.example/sites/VN/_layouts/15/FileBrowser.aspx?fileBrowser={}",
+        urlencoding::encode(&fb.to_string())
+    );
     let sv = FakeServer::start(vec![
         token,
         route(
@@ -459,19 +464,25 @@ fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
         ),
         // Before the channel list: the server matches by prefix, first route wins.
         route(
-            "GET /v1.0/teams/g1/channels/k1/tabs",
+            "GET /v1.0/teams/g1/channels/k2/tabs",
             "200 OK",
             json!({"value": [
-                {"id": "t1", "displayName": "Đơn VN", "configuration": {
-                    "websiteUrl": "https://contoso.example/sites/VN/Lists/DonVN/AllItems.aspx"
-                }},
-                {"id": "t2", "displayName": "Wiki", "configuration": {"websiteUrl": null}}
+                {"id": "t1", "displayName": "Đơn VN", "configuration": {"websiteUrl": null, "contentUrl": content}},
+                {"id": "t2", "displayName": "Notes", "configuration": {"websiteUrl": "https://onenote.com/"}}
             ]}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels/k1/tabs",
+            "200 OK",
+            json!({"value": []}),
         ),
         route(
             "GET /v1.0/teams/g1/channels",
             "200 OK",
-            json!({"value": [{"id": "k1", "displayName": "Đơn mới"}]}),
+            json!({"value": [
+                {"id": "k1", "displayName": "Chung"},
+                {"id": "k2", "displayName": "Đơn mới"}
+            ]}),
         ),
         route(
             "GET /v1.0/groups/g1/sites/root",
@@ -492,7 +503,7 @@ fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
             "GET /v1.0/sites/s3/lists",
             "200 OK",
             json!({"value": [
-                {"id": "l3", "displayName": "Đơn 2026-VN", "webUrl": "https://contoso.example/sites/VN/Lists/DonVN"},
+                {"id": "l3", "displayName": "Đơn 2026", "webUrl": "https://contoso.example/sites/VN/Lists/DonVN"},
                 {"id": "l4", "displayName": "Khác", "webUrl": "https://contoso.example/sites/VN/Lists/Khac"}
             ]}),
         ),
@@ -500,11 +511,24 @@ fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
     let rig = Rig::new();
     let s = tab_json(&rig, &sv.url, &["tab", "thiet-lap"], &json!({})).to_string();
     assert!(
-        s.contains("Danh sách đơn") && s.contains("Đơn 2026-VN"),
-        "{s}"
+        s.contains("Đơn mới › Đơn VN"),
+        "the tab, named with its channel: {s}"
     );
-    assert!(
-        !s.contains("\"Khác\""),
-        "only the pinned list of the other site: {s}"
+    assert!(s.contains("Danh sách đơn (chưa ghim vào kênh)"), "{s}");
+    assert!(!s.contains("Khác") && !s.contains("Notes"), "{s}");
+
+    // The add uses the tab's channel, whatever the channel box says.
+    let value = "tab:k2\u{1f}https://contoso.example/sites/VN/Lists/DonVN";
+    tab_json(
+        &rig,
+        &sv.url,
+        &["tab", "thiet-lap", "them", "g1"],
+        &json!({"inputs": {"ten": "VN", "kenh": "k1", "danh_sach": value}}),
     );
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(rig.data().join("sources.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["nguon"][0]["kenh_id"], "k2");
+    assert_eq!(saved["nguon"][0]["site_id"], "s3");
+    assert_eq!(saved["nguon"][0]["list_id"], "l3");
 }

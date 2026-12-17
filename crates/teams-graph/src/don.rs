@@ -34,24 +34,60 @@ fn ma_hoa_site_id(site_id: &str) -> String {
     urlencoding::encode(site_id).replace("%2C", ",")
 }
 
-/// (host, site path, list segment) of a SharePoint list URL, as a Lists tab holds it:
-/// `https://host/sites/X/Lists/Y/AllItems.aspx`, also when it sits encoded inside a query.
+/// A Lists tab pinned in a channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabList {
+    pub kenh_id: String,
+    pub kenh_ten: String,
+    /// The tab name, as Teams shows it.
+    pub ten: String,
+    /// Absolute URL of the list.
+    pub url: String,
+}
+
+/// The absolute URL of the list a tab shows, if it shows one. A Lists tab keeps it in
+/// `contentUrl` as `FileBrowser.aspx?fileBrowser={json}`, at `entry.sharePoint.byPath.list`,
+/// absolute or relative to the host; an older tab may have it in `websiteUrl`.
+pub fn url_list_cua_tab(cfg: &Value) -> Option<String> {
+    if let Some(w) = cfg["websiteUrl"]
+        .as_str()
+        .filter(|w| list_tu_url(w).is_some())
+    {
+        return Some(w.to_owned());
+    }
+    let content = cfg["contentUrl"].as_str()?;
+    let host = content.strip_prefix("https://")?.split('/').next()?;
+    let query = content.split_once('?')?.1;
+    let raw = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("fileBrowser="))?;
+    let json = urlencoding::decode(&raw.replace('+', " "))
+        .ok()?
+        .into_owned();
+    let fb: Value = serde_json::from_str(&json).ok()?;
+    let list = fb["entry"]["sharePoint"]["byPath"]["list"].as_str()?;
+    let url = if list.starts_with("https://") {
+        list.to_owned()
+    } else {
+        format!("https://{host}{list}")
+    };
+    list_tu_url(&url).map(|_| url)
+}
+
+/// (host, site path, list segment) of `https://host/sites/X/Lists/Y[/view]`.
 pub fn list_tu_url(url: &str) -> Option<(String, String, String)> {
     let url = urlencoding::decode(url).ok()?.into_owned();
-    let host = url.strip_prefix("https://")?.split('/').next()?.to_owned();
-    let lower = url.to_lowercase();
-    let at = lower.rfind("/lists/")?;
-    let seg: String = url[at + 7..].split(['/', '?', '&', '#']).next()?.to_owned();
-    let before = &url[..at];
-    let from = ["/sites/", "/teams/"]
-        .iter()
-        .filter_map(|p| before.to_lowercase().rfind(p))
-        .max()?;
-    let site_path = before[from..].to_owned();
-    if seg.is_empty() || site_path.split('/').count() < 3 {
+    let rest = url.strip_prefix("https://")?;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/')?;
+    let at = path.to_lowercase().find("/lists/")?;
+    let site_path = format!("/{}", &path[..at]);
+    let seg = path[at + 7..].split('/').next()?.to_owned();
+    let kieu = site_path.to_lowercase();
+    if seg.is_empty() || !(kieu.starts_with("/sites/") || kieu.starts_with("/teams/")) {
         return None;
     }
-    Some((host, site_path, seg))
+    Some((host.to_owned(), site_path, seg))
 }
 
 fn scope_sharepoint(host: &str) -> String {
@@ -330,8 +366,7 @@ impl GraphClient {
         Ok(doc_danh_sach(&js))
     }
 
-    /// The lists of a team: those of its root site, then the lists pinned as tabs in its
-    /// channels, which may live in another site.
+    /// The lists of the team's root site. Lists pinned as channel tabs: `tab_list_cua_nhom`.
     pub async fn danh_sach_cua_nhom(&self, nhom_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {
         let site_js = self
             .get_json(YeuCau::get(&format!(
@@ -345,55 +380,23 @@ impl GraphClient {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| loi("Không lấy được site gốc của nhóm."))?
             .to_string();
-        let mut ds = self.danh_sach_cua_site(&site_id).await?;
-        // Best effort: a channel or tab that cannot be read leaves the root lists as they are.
-        if let Ok(tabs) = self.list_ghim_trong_kenh(nhom_id).await {
-            for (host, site_path, seg) in tabs {
-                let Ok(js) = self
-                    .get_json(YeuCau::get(&format!(
-                        "/sites/{host}:{site_path}?$select=id"
-                    )))
-                    .await
-                else {
-                    continue;
-                };
-                let Some(id) = serde_json::from_str::<Value>(&js)
-                    .ok()
-                    .and_then(|v| v["id"].as_str().map(str::to_owned))
-                else {
-                    continue;
-                };
-                let Ok(lists) = self.danh_sach_cua_site(&id).await else {
-                    continue;
-                };
-                let duoi = format!("/lists/{}", seg.to_lowercase());
-                for l in lists {
-                    let url = urlencoding::decode(&l.web_url)
-                        .map(|u| u.to_lowercase())
-                        .unwrap_or_default();
-                    if url.trim_end_matches('/').ends_with(&duoi)
-                        && !ds.iter().any(|d| d.list_id == l.list_id)
-                    {
-                        ds.push(l);
-                    }
-                }
-            }
-        }
-        Ok(ds)
+        self.danh_sach_cua_site(&site_id).await
     }
 
-    /// (host, site path, list segment) of every Lists tab pinned in the team's channels.
-    async fn list_ghim_trong_kenh(
+    /// The Lists tabs pinned in the given channels of a team, channel by channel. Best effort: a
+    /// channel whose tabs cannot be read is left out.
+    pub async fn tab_list_cua_nhom(
         &self,
         nhom_id: &str,
-    ) -> Result<Vec<(String, String, String)>, LoiTeams> {
-        let mut out: Vec<(String, String, String)> = Vec::new();
-        for (kenh_id, _) in self.kenh_cua_nhom(nhom_id).await? {
+        kenh_ds: &[(String, String)],
+    ) -> Vec<TabList> {
+        let mut out = Vec::new();
+        for (kenh_id, kenh_ten) in kenh_ds {
             let Ok(js) = self
                 .get_json(YeuCau::get(&format!(
                     "/teams/{}/channels/{}/tabs?$select=id,displayName,configuration",
                     urlencoding::encode(nhom_id),
-                    urlencoding::encode(&kenh_id)
+                    urlencoding::encode(kenh_id)
                 )))
                 .await
             else {
@@ -401,18 +404,46 @@ impl GraphClient {
             };
             let v: Value = serde_json::from_str(&js).unwrap_or(Value::Null);
             for tab in v["value"].as_array().into_iter().flatten() {
-                let cfg = &tab["configuration"];
-                for key in ["websiteUrl", "contentUrl"] {
-                    if let Some(t) = cfg[key].as_str().and_then(list_tu_url)
-                        && !out.contains(&t)
-                    {
-                        out.push(t);
-                        break;
-                    }
+                if let Some(url) = url_list_cua_tab(&tab["configuration"]) {
+                    out.push(TabList {
+                        kenh_id: kenh_id.clone(),
+                        kenh_ten: kenh_ten.clone(),
+                        ten: tab["displayName"].as_str().unwrap_or("").to_owned(),
+                        url,
+                    });
                 }
             }
         }
-        Ok(out)
+        out
+    }
+
+    /// The list a Lists tab points at, found through its site.
+    pub async fn list_theo_url(&self, url: &str) -> Result<DanhSachSite, LoiTeams> {
+        let (host, site_path, seg) = list_tu_url(url)
+            .ok_or_else(|| loi(format!("Không đọc được đường dẫn danh sách `{url}`.")))?;
+        let js = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{host}:{site_path}?$select=id"
+            )))
+            .await?;
+        let v: Value = serde_json::from_str(&js).map_err(|e| loi(e.to_string()))?;
+        let site_id = v["id"]
+            .as_str()
+            .ok_or_else(|| loi("Không lấy được site của danh sách."))?;
+        let duoi = format!("/lists/{}", seg.to_lowercase());
+        self.danh_sach_cua_site(site_id)
+            .await?
+            .into_iter()
+            .find(|l| {
+                urlencoding::decode(&l.web_url)
+                    .map(|u| u.to_lowercase())
+                    .is_ok_and(|u| u.trim_end_matches('/').ends_with(&duoi))
+            })
+            .ok_or_else(|| {
+                loi(format!(
+                    "Không tìm thấy danh sách `{seg}` trong site `{site_path}`."
+                ))
+            })
     }
 
     async fn danh_sach_cua_site(&self, site_id: &str) -> Result<Vec<DanhSachSite>, LoiTeams> {

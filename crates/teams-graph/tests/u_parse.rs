@@ -214,14 +214,41 @@ fn a_lists_tab_url_gives_host_site_and_list() {
         t("contoso.example", "/teams/A/Sub", "X")
     );
     assert_eq!(
-        list_tu_url(
-            "https://contoso.example/sites/A/_layouts/15/teamslogon.aspx?dest=%2Fsites%2FA%2FLists%2FY%2FAllItems.aspx"
-        ),
-        t("contoso.example", "/sites/A", "Y")
-    );
-    assert_eq!(
         list_tu_url("https://contoso.example/sites/A/Shared Documents/x"),
         None
     );
     assert_eq!(list_tu_url("http://contoso.example/sites/A/Lists/Y"), None);
+}
+
+/// A Lists tab keeps its list in `contentUrl`, inside the `fileBrowser` JSON, absolute or
+/// relative to the host; other tabs give nothing.
+#[test]
+fn a_lists_tab_configuration_gives_the_list_url() {
+    use teams_graph::don::url_list_cua_tab;
+    let fb = |list: &str| {
+        let j = json!({"sdk": "8.0", "entry": {"sharePoint": {"byPath": {
+            "list": list, "web": "https://contoso.example/sites/VN"
+        }}}});
+        json!({
+            "websiteUrl": null,
+            "contentUrl": format!(
+                "https://contoso.example/sites/VN/_layouts/15/FileBrowser.aspx?app=teamsPage&fileBrowser={}",
+                urlencoding::encode(&j.to_string())
+            )
+        })
+    };
+    assert_eq!(
+        url_list_cua_tab(&fb("/sites/VN/Lists/Don2026")).as_deref(),
+        Some("https://contoso.example/sites/VN/Lists/Don2026")
+    );
+    assert_eq!(
+        url_list_cua_tab(&fb("https://contoso.example/sites/OFT/Lists/List")).as_deref(),
+        Some("https://contoso.example/sites/OFT/Lists/List")
+    );
+    let files = json!({"contentUrl": "https://{teamSiteDomain}{teamSitePath}/_layouts/15/filebrowser.aspx?fileBrowser=%7B%7D"});
+    assert_eq!(url_list_cua_tab(&files), None);
+    assert_eq!(
+        url_list_cua_tab(&json!({"websiteUrl": "https://onenote.com/"})),
+        None
+    );
 }
