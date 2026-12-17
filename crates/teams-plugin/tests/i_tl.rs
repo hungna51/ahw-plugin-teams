@@ -532,3 +532,57 @@ fn a_list_pinned_as_a_channel_tab_is_offered_with_its_channel_and_added() {
     assert_eq!(saved["nguon"][0]["site_id"], "s3");
     assert_eq!(saved["nguon"][0]["list_id"], "l3");
 }
+
+/// Document libraries, wikis and hidden lists of a site are not offered as order lists.
+#[test]
+fn libraries_wikis_and_hidden_lists_are_not_offered() {
+    let token = route(
+        "POST /tenant/oauth2/v2.0/token",
+        "200 OK",
+        json!({
+            "access_token": "ACC",
+            "refresh_token": "SECRET-TOKEN-R2",
+            "expires_in": 3600,
+            "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All"
+        }),
+    );
+    let sv = FakeServer::start(vec![
+        token,
+        route(
+            "GET /v1.0/me/joinedTeams",
+            "200 OK",
+            json!({"value": [{"id": "g1", "displayName": "Nhóm Sản Xuất"}]}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels/k1/tabs",
+            "200 OK",
+            json!({"value": []}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels",
+            "200 OK",
+            json!({"value": [{"id": "k1", "displayName": "Chung"}]}),
+        ),
+        route(
+            "GET /v1.0/groups/g1/sites/root",
+            "200 OK",
+            json!({"id": "s1"}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists",
+            "200 OK",
+            json!({"value": [
+                {"id": "l1", "displayName": "Đơn 2026", "webUrl": "{URL}/sites/A/Lists/D", "list": {"template": "genericList", "hidden": false}},
+                {"id": "l2", "displayName": "Documents", "webUrl": "{URL}/sites/A/Shared Documents", "list": {"template": "documentLibrary", "hidden": false}},
+                {"id": "l3", "displayName": "Teams Wiki Data", "webUrl": "{URL}/sites/A/Teams Wiki Data", "list": {"template": "webPageLibrary", "hidden": false}},
+                {"id": "l4", "displayName": "Yêu cầu Truy nhập", "webUrl": "{URL}/sites/A/Lists/AR", "list": {"template": "genericList", "hidden": true}}
+            ]}),
+        ),
+    ]);
+    let rig = Rig::new();
+    let s = tab_json(&rig, &sv.url, &["tab", "thiet-lap"], &json!({})).to_string();
+    assert!(s.contains("Đơn 2026"), "{s}");
+    for gone in ["Documents", "Teams Wiki Data", "Yêu cầu Truy nhập"] {
+        assert!(!s.contains(gone), "{gone} is offered: {s}");
+    }
+}
