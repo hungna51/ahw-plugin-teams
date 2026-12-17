@@ -36,6 +36,10 @@ const BANG_MAU: &[(&str, &str)] = &[
     ("Purple", "#B79AE0"),
     ("Blue", "#7FB2F0"),
     ("Gray", "#C8C6C4"),
+    // Seen on a real list; the shades are estimates, not Microsoft's own.
+    ("LightPurple", "#D9C9F0"),
+    ("Mauve", "#D8B4C8"),
+    ("Peach", "#FFCBA4"),
 ];
 
 fn loi(s: impl Into<String>) -> LoiTeams {
@@ -174,11 +178,14 @@ pub fn html_ra_chu(html: &str) -> String {
     s.trim_end().to_string()
 }
 
+/// The colour of the class `sp-css-backgroundColor-Bg<ten>`, if the table has it. The one
+/// place the table is read, for choices (G13) and for rows (G14).
+pub fn mau_theo_ten(ten: &str) -> Option<&'static str> {
+    BANG_MAU.iter().find(|(t, _)| *t == ten).map(|(_, m)| *m)
+}
+
 fn mau_cua_ten(ten: &str) -> &'static str {
-    BANG_MAU
-        .iter()
-        .find(|(t, _)| *t == ten)
-        .map_or(TRUNG_TINH, |(_, m)| m)
+    mau_theo_ten(ten).unwrap_or(TRUNG_TINH)
 }
 
 /// Pairs (value, colour) from the `cond ? class : rest` chain of a choice pill formatter.
