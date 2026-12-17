@@ -200,3 +200,28 @@ fn u08_filter_by_role() {
         b.do_kho = vec!["2".into()];
     }));
 }
+
+#[test]
+fn a_lists_tab_url_gives_host_site_and_list() {
+    use teams_graph::don::list_tu_url;
+    let t = |h: &str, p: &str, l: &str| Some((h.to_owned(), p.to_owned(), l.to_owned()));
+    assert_eq!(
+        list_tu_url("https://contoso.example/sites/VN/Lists/Don%202026/AllItems.aspx"),
+        t("contoso.example", "/sites/VN", "Don 2026")
+    );
+    assert_eq!(
+        list_tu_url("https://contoso.example/teams/A/Sub/Lists/X"),
+        t("contoso.example", "/teams/A/Sub", "X")
+    );
+    assert_eq!(
+        list_tu_url(
+            "https://contoso.example/sites/A/_layouts/15/teamslogon.aspx?dest=%2Fsites%2FA%2FLists%2FY%2FAllItems.aspx"
+        ),
+        t("contoso.example", "/sites/A", "Y")
+    );
+    assert_eq!(
+        list_tu_url("https://contoso.example/sites/A/Shared Documents/x"),
+        None
+    );
+    assert_eq!(list_tu_url("http://contoso.example/sites/A/Lists/Y"), None);
+}

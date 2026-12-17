@@ -435,3 +435,76 @@ fn the_add_form_takes_the_chosen_group_from_its_command() {
     assert_eq!(saved["nguon"][0]["nhom_id"], "g2");
     assert_eq!(saved["nguon"][0]["list_id"], "l2");
 }
+
+/// A list pinned as a tab in a channel but kept in another site is offered with the lists of
+/// the team's root site.
+#[test]
+fn a_list_pinned_as_a_channel_tab_in_another_site_is_offered() {
+    let token = route(
+        "POST /tenant/oauth2/v2.0/token",
+        "200 OK",
+        json!({
+            "access_token": "ACC",
+            "refresh_token": "SECRET-TOKEN-R2",
+            "expires_in": 3600,
+            "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All"
+        }),
+    );
+    let sv = FakeServer::start(vec![
+        token,
+        route(
+            "GET /v1.0/me/joinedTeams",
+            "200 OK",
+            json!({"value": [{"id": "g1", "displayName": "Nhóm Sản Xuất"}]}),
+        ),
+        // Before the channel list: the server matches by prefix, first route wins.
+        route(
+            "GET /v1.0/teams/g1/channels/k1/tabs",
+            "200 OK",
+            json!({"value": [
+                {"id": "t1", "displayName": "Đơn VN", "configuration": {
+                    "websiteUrl": "https://contoso.example/sites/VN/Lists/DonVN/AllItems.aspx"
+                }},
+                {"id": "t2", "displayName": "Wiki", "configuration": {"websiteUrl": null}}
+            ]}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels",
+            "200 OK",
+            json!({"value": [{"id": "k1", "displayName": "Đơn mới"}]}),
+        ),
+        route(
+            "GET /v1.0/groups/g1/sites/root",
+            "200 OK",
+            json!({"id": "s1"}),
+        ),
+        route(
+            "GET /v1.0/sites/contoso.example:/sites/VN",
+            "200 OK",
+            json!({"id": "s3"}),
+        ),
+        route(
+            "GET /v1.0/sites/s1/lists",
+            "200 OK",
+            json!({"value": [{"id": "l1", "displayName": "Danh sách đơn", "webUrl": "{URL}/sites/A/Lists/B"}]}),
+        ),
+        route(
+            "GET /v1.0/sites/s3/lists",
+            "200 OK",
+            json!({"value": [
+                {"id": "l3", "displayName": "Đơn 2026-VN", "webUrl": "https://contoso.example/sites/VN/Lists/DonVN"},
+                {"id": "l4", "displayName": "Khác", "webUrl": "https://contoso.example/sites/VN/Lists/Khac"}
+            ]}),
+        ),
+    ]);
+    let rig = Rig::new();
+    let s = tab_json(&rig, &sv.url, &["tab", "thiet-lap"], &json!({})).to_string();
+    assert!(
+        s.contains("Danh sách đơn") && s.contains("Đơn 2026-VN"),
+        "{s}"
+    );
+    assert!(
+        !s.contains("\"Khác\""),
+        "only the pinned list of the other site: {s}"
+    );
+}
