@@ -107,6 +107,22 @@ Mọi lỗi REST đi qua `LoiTeams::msg()` như cũ; 401/403 giữ nguyên văn 
 
 **T0 (spike, không vào repo):** với một danh sách thật của người dùng, gọi tay ba request trên, ghi kiểu phản hồi vào test giả (đã xóa tên, GUID, host thật). Kết quả T0 quyết định G1–G5 trước khi viết mã chính.
 
+### Kết quả T0
+
+**Chưa làm (2026-12-17).** Không có gì để ghi là đã kiểm: G1–G5 vẫn là giả định. Lý do: máy dùng để viết mã chưa đăng nhập plugin (không có tài khoản, `tenantId`, `clientId`), và không có app AHW trên máy; đăng nhập Microsoft 365 là việc của người dùng. Bản soát PR 38 yêu cầu làm T0 trước khi gộp.
+
+Khi chạy T0, cần ghi lại (đã xóa tên, GUID, host), theo cột "nếu sai" ở trên và các điểm bản soát nêu:
+
+| # | Cần ghi | Ảnh hưởng |
+|---|---|---|
+| G1 | `GET views`, `GET fields`, `POST RenderListDataAsStream` có trả 200 với token `AllSites.Read` không | Sai thì mỗi lần mở tab tốn thêm một yêu cầu lỗi và luôn hiện cảnh báo (`tab_don.rs`), cần đổi cách đọc |
+| G2 | Hình dạng `Row`, `NextHref`; ô người, ngày, lựa chọn, Note ra sao; chế độ xem có `GroupBy Collapse="TRUE"` trả gì (chỉ tiêu đề nhóm? chia trang theo nhóm?) | Sai thì sửa vẽ ô và số đếm nhóm; app tự sinh `Collapse="FALSE"` |
+| G4 | `ViewType` và `ViewType2` của chế độ xem bảng, lịch, Kanban, ảnh | Mã đã lọc `ViewType == HTML` và `ViewType2` rỗng; sai thì sửa lọc |
+| G5 | Giá trị nhóm theo cột người/lựa chọn | |
+| — | "Của tôi" trên cột nhiều người: `Eq` + `LookupId` có đúng không, hay cần `Includes` | Hiện mã dùng `Eq` cho mọi cột người |
+
+Test khóa chỉ đổi khi PO cho phép; nếu dữ liệu thật khác máy chủ giả thì sửa mã trước.
+
 ## 10. Chia PR (mỗi PR dưới 1500 dòng, vào `main`)
 
 | PR | Nội dung | Gồm test |

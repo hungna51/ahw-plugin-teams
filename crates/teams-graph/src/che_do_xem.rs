@@ -14,6 +14,8 @@ use std::path::Path;
 const NOMETADATA: &str = "application/json;odata=nometadata";
 /// Orders shown at most (CX8).
 pub const TOI_DA_DON: usize = 500;
+/// Pages read from one view at most (CX8).
+pub const TOI_DA_TRANG: usize = 40;
 pub const TOI_DA_COT: usize = 30;
 pub const TOI_DA_TEN: usize = 80;
 
@@ -261,7 +263,10 @@ fn doc_dieu_kien(cots: &[Cot], l: &str, n: usize) -> Result<DieuKien, String> {
         Phep::Bang | Phep::Khac if gia_tri.is_empty() => {
             return Err(format!("{ngu}: thiếu giá trị"));
         }
-        Phep::Bang | Phep::Khac if cot.loai == "Number" && gia_tri.parse::<f64>().is_err() => {
+        Phep::Bang | Phep::Khac
+            if matches!(cot.loai.as_str(), "Number" | "Currency" | "Integer")
+                && gia_tri.parse::<f64>().is_err() =>
+        {
             return Err(format!("{ngu}: `{gia_tri}` không phải số"));
         }
         Phep::Chua if !kieu_cho_chua(&cot.loai) => {
@@ -418,7 +423,7 @@ impl GraphClient {
     pub async fn doc_che_do_sp(&self, n: &Nguon) -> Result<Vec<CheDoSp>, LoiTeams> {
         let (scope, goc) = self.rest_list(n)?;
         let url = format!(
-            "{goc}/views?$select=Id,Title,DefaultView,Hidden,ViewType,ViewQuery&$expand=ViewFields"
+            "{goc}/views?$select=Id,Title,DefaultView,Hidden,ViewType,ViewType2,ViewQuery&$expand=ViewFields"
         );
         let yc = YeuCau {
             accept: Some(NOMETADATA),
@@ -437,6 +442,8 @@ impl GraphClient {
                     && x["ViewType"]
                         .as_str()
                         .is_some_and(|t| t.eq_ignore_ascii_case("html"))
+                    // Calendar, board and gallery views may be `HTML` and differ only here.
+                    && x["ViewType2"].as_str().is_none_or(str::is_empty)
             })
             .map(|x| CheDoSp {
                 id: chu(x, "Id"),
@@ -478,9 +485,14 @@ impl GraphClient {
             .collect())
     }
 
-    /// The rows of a view, one more than `TOI_DA_DON` at most so the caller can tell there are more.
-    // shortcut: 20 pages at most; raise it if a view pages by fewer than 30 rows.
-    pub async fn doc_dong_xem(&self, n: &Nguon, nguon: &NguonXem) -> Result<Vec<Value>, LoiTeams> {
+    /// The rows of a view, and whether the view has more rows than were read. Reading stops
+    /// once more than `toi_da` rows are in, or after `TOI_DA_TRANG` pages.
+    pub async fn doc_dong_xem(
+        &self,
+        n: &Nguon,
+        nguon: &NguonXem,
+        toi_da: usize,
+    ) -> Result<(Vec<Value>, bool), LoiTeams> {
         let (scope, goc) = self.rest_list(n)?;
         let (mut url, than) = match nguon {
             NguonXem::Sp(id) => (
@@ -497,7 +509,8 @@ impl GraphClient {
         };
         let than = than.to_string();
         let mut dong = Vec::new();
-        for _ in 0..20 {
+        let mut con_nua = false;
+        for _ in 0..TOI_DA_TRANG {
             let yc = YeuCau {
                 accept: Some(NOMETADATA),
                 ..YeuCau::post(&url, &than).scope(&scope)
@@ -505,14 +518,19 @@ impl GraphClient {
             let v: Value =
                 serde_json::from_str(&self.get_json(yc).await?).map_err(|e| loi(e.to_string()))?;
             dong.extend(v["Row"].as_array().cloned().unwrap_or_default());
+            con_nua = false;
             match v["NextHref"].as_str().filter(|s| !s.is_empty()) {
-                Some(sau) if dong.len() <= TOI_DA_DON => {
+                Some(sau) => {
+                    con_nua = true;
+                    if dong.len() > toi_da {
+                        break;
+                    }
                     url = format!("{goc}/RenderListDataAsStream{sau}");
                 }
-                _ => break,
+                None => break,
             }
         }
-        Ok(dong)
+        Ok((dong, con_nua))
     }
 }
 
@@ -546,7 +564,19 @@ pub fn o_chu(v: &Value) -> String {
         Value::String(s) => {
             let b = s.as_bytes();
             let ngay = b.len() >= 11 && b[4] == b'-' && b[7] == b'-' && b[10] == b'T';
-            if ngay { s[..10].to_string() } else { s.clone() }
+            if ngay {
+                s[..10].to_string()
+            } else if s.contains('<') && s.contains('>') {
+                // A rich-text column comes as HTML.
+                static THE: std::sync::LazyLock<regex::Regex> =
+                    std::sync::LazyLock::new(|| regex::Regex::new(r"<[^>]*>").unwrap());
+                THE.replace_all(s, "")
+                    .replace("&nbsp;", " ")
+                    .trim()
+                    .to_string()
+            } else {
+                s.clone()
+            }
         }
         Value::Bool(b) => (if *b { "Có" } else { "Không" }).to_string(),
         Value::Number(n) => n.to_string(),

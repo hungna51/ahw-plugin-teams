@@ -108,10 +108,22 @@ pub(crate) fn ve_don(
             )
         }
     };
-    let mut dong = rt
-        .block_on(gc.doc_dong_xem(nguon, &nguon_xem))
-        .map_err(|e| e.msg())?;
     let tim = bo_dau(o_chu(inputs, "tim")).to_lowercase();
+    // A search must see every row; without one, 501 rows are enough to know there are more.
+    let toi_da = if tim.is_empty() {
+        TOI_DA_DON
+    } else {
+        usize::MAX
+    };
+    let (mut dong, con_nua) = rt
+        .block_on(gc.doc_dong_xem(nguon, &nguon_xem, toi_da))
+        .map_err(|e| e.msg())?;
+    if con_nua && dong.len() <= TOI_DA_DON {
+        ghi_chu.push(format!(
+            "Mới đọc {} dòng đầu của chế độ xem, còn nữa: số đếm nhóm và kết quả tìm chưa đủ.",
+            dong.len()
+        ));
+    }
     if !tim.is_empty() {
         // The order code is `Title`, or `LinkTitle` in some views; else the view's first column.
         let ma = |r: &Value| {
