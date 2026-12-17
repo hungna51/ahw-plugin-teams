@@ -3,10 +3,15 @@
 
 use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin, lay_inputs, o_chu};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::SystemTime;
+use teams_graph::bieu_mau::{MoTaBieuMau, bieu_mau_tai};
+use teams_graph::bieu_thuc::{BoiCanh, bay_gio_may, lay_bieu_thuc, mau_dong};
 use teams_graph::cau_hinh::CauHinh;
+use teams_graph::che_do_xem::o_chu as o_chu_sp;
 use teams_graph::che_do_xem::{
-    CheDoXem, Cot, Dong, Form, NguonXem, SoCheDoXem, TOI_DA_DON, doc_truy_van, dung_bang,
+    CheDoXem, Cot, Dong, Form, NguonXem, SoCheDoXem, TOI_DA_DON, doc_truy_van, dung_bang, gia_tri,
 };
 use teams_graph::graph_client::GraphClient;
 use teams_graph::nguon::{Nguon, SoNguon};
@@ -37,6 +42,7 @@ enum Loai {
         id: String,
         cot: Vec<String>,
         truy_van: String,
+        dinh_dang: String,
     },
     App(CheDoXem),
 }
@@ -67,6 +73,7 @@ pub(crate) fn ve_don(
                 id: v.id,
                 cot: v.cot,
                 truy_van: v.truy_van,
+                dinh_dang: v.dinh_dang,
             },
         })
         .collect();
@@ -91,7 +98,9 @@ pub(crate) fn ve_don(
     let xem = xem.expect("ds is not empty");
 
     let (cot_xem, nhom, nguon_xem) = match &xem.nguon {
-        Loai::Sp { id, cot, truy_van } => (
+        Loai::Sp {
+            id, cot, truy_van, ..
+        } => (
             cot.clone(),
             doc_truy_van(truy_van).0,
             NguonXem::Sp(id.clone()),
@@ -142,21 +151,75 @@ pub(crate) fn ve_don(
             "Chỉ hiện {TOI_DA_DON} đơn đầu; số đếm nhóm chỉ đếm các đơn đã đọc nên có thể thấp hơn Teams. Hãy lọc hoặc tìm để thu gọn."
         ));
     }
-    let (cot_tieu, bang) = dung_bang(&cot_xem, &nhom, &cots, &dong);
+    let (cot_tieu, mut bang) = dung_bang(&cot_xem, &nhom, &cots, &dong);
+    // Orders and group rows together stop at the limit of the table (G14 item 15).
+    if bang.len() > TOI_DA_DON && !cat {
+        ghi_chu.push(format!("Chỉ hiện {TOI_DA_DON} dòng đầu, kể cả dòng nhóm."));
+    }
+    bang.truncate(TOI_DA_DON);
     let so_don = bang
         .iter()
         .filter(|d| matches!(d, Dong::Don { .. }))
         .count();
-    let rong = cot_tieu.len().max(1);
+    // The row colour comes from the row class of the chosen view; a view made in the app
+    // borrows the default view's (G14 step 2, item 3).
+    let dinh_dang = match &xem.nguon {
+        Loai::Sp { dinh_dang, .. } => dinh_dang.as_str(),
+        Loai::App(_) => ds
+            .iter()
+            .find_map(|x| match &x.nguon {
+                Loai::Sp { dinh_dang, .. } if x.mac_dinh => Some(dinh_dang.as_str()),
+                _ => None,
+            })
+            .unwrap_or(""),
+    };
+    let bieu_thuc = lay_bieu_thuc(dinh_dang);
+    let mo_ta = rt
+        .block_on(bieu_mau_tai(gc, nguon, thu_muc, SystemTime::now()))
+        .ok();
+    let goc: HashMap<String, &Value> = dong.iter().map(|r| (o_chu_sp(&r["ID"]), r)).collect();
+    let bay_gio = bay_gio_may();
+    let loai_cot = |ten: &str| {
+        cots.iter()
+            .find(|c| c.ten == ten)
+            .map_or("", |c| c.loai.as_str())
+    };
     let rows: Vec<Value> = bang
         .iter()
         .map(|d| match d {
-            Dong::Nhom(t) => {
-                let mut o = vec![t.clone()];
-                o.resize(rong, String::new());
-                json!({ "cells": o })
+            Dong::Nhom {
+                label,
+                count,
+                level,
+            } => json!({ "group": { "label": label, "count": count, "level": level } }),
+            Dong::Don { id, o } => {
+                let r = goc.get(id).copied();
+                let cells: Vec<Value> = cot_xem
+                    .iter()
+                    .zip(o)
+                    .map(|(c, chu)| match r {
+                        Some(r) => o_giau(loai_cot(c), gia_tri(r, c), chu, mo_ta.as_ref(), c),
+                        None => json!(chu),
+                    })
+                    .collect();
+                let mut x = json!({ "id": id, "cells": cells });
+                let mau = bieu_thuc.as_ref().zip(r).and_then(|(bt, r)| {
+                    let tra = |n: &str| cot_cua_dong(r, n);
+                    let toi = Some(tk.email.as_str()).filter(|e| !e.is_empty());
+                    mau_dong(
+                        bt,
+                        &BoiCanh {
+                            bay_gio,
+                            toi,
+                            cot: &tra,
+                        },
+                    )
+                });
+                if let Some(m) = mau {
+                    x["color"] = json!(m);
+                }
+                x
             }
-            Dong::Don { id, o } => json!({ "id": id, "cells": o }),
         })
         .collect();
 
@@ -426,4 +489,89 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         &ten_sp,
         &tin,
     ))
+}
+
+/// The value of `[$Column]`, `[$Column.title]` or `[$Column.email]` in a row (G14 item 19).
+fn cot_cua_dong(r: &Value, ten: &str) -> Option<Value> {
+    let (cot, phan) = match ten.split_once('.') {
+        Some((c, p)) => (c, Some(p)),
+        None => (ten, None),
+    };
+    if r.get(cot).is_none() && !cot.starts_with("LinkTitle") {
+        return None;
+    }
+    let v = gia_tri(r, cot);
+    let Some(phan) = phan else {
+        return Some(v.clone());
+    };
+    let khoa = match phan {
+        "title" => ["title", "Title"],
+        "email" => ["email", "Email"],
+        _ => return None,
+    };
+    let lay = |x: &Value| khoa.iter().find_map(|k| x[*k].as_str()).map(str::to_owned);
+    let ds: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(lay).collect(),
+        Value::Object(_) => lay(v).into_iter().collect(),
+        _ => return None,
+    };
+    Some(match ds.len() {
+        1 => Value::String(ds[0].clone()),
+        _ => json!(ds),
+    })
+}
+
+/// The values of a choice or person cell, one by one.
+fn tach_gia_tri(v: &Value, nhieu: bool) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().map(o_chu_sp).filter(|s| !s.is_empty()).collect(),
+        Value::String(s) if nhieu => s
+            .split(';')
+            .map(|x| x.trim().to_owned())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        other => Some(o_chu_sp(other))
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// A cell as the AHW table takes it: pills for choices, people for person columns, else text.
+fn o_giau(loai: &str, v: &Value, text: &str, mo_ta: Option<&MoTaBieuMau>, ten: &str) -> Value {
+    let cot = mo_ta.and_then(|m| m.cot(ten));
+    match loai {
+        "Choice" | "MultiChoice" => {
+            let ds = tach_gia_tri(v, loai == "MultiChoice");
+            if ds.is_empty() {
+                return json!(text);
+            }
+            let pills: Vec<Value> = ds
+                .iter()
+                .map(
+                    |g| match cot.and_then(|c| c.lua_chon.iter().find(|l| &l.gia_tri == g)) {
+                        Some(l) => json!({ "label": g, "color": l.mau }),
+                        None => json!({ "label": g }),
+                    },
+                )
+                .collect();
+            json!({ "pills": pills })
+        }
+        "User" | "UserMulti" => {
+            let ds = tach_gia_tri(v, false);
+            if ds.is_empty() {
+                return json!(text);
+            }
+            let mau = cot.and_then(|c| c.mau_nguoi.clone());
+            let people: Vec<Value> = ds
+                .iter()
+                .map(|n| match &mau {
+                    Some(m) => json!({ "name": n, "color": m }),
+                    None => json!({ "name": n }),
+                })
+                .collect();
+            json!({ "people": people })
+        }
+        _ => json!(text),
+    }
 }
