@@ -5,6 +5,7 @@
 
 pub mod cau_hinh;
 pub mod chat;
+pub mod che_do_xem;
 pub mod dang_nhap;
 pub mod delta;
 pub mod don;
