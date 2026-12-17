@@ -43,6 +43,11 @@ fn khong<T>(m: impl Into<String>) -> Result<T, KhongTinhDuoc> {
     Err(KhongTinhDuoc(m.into()))
 }
 
+/// `@now`: the clock of this machine (G14, checklist 4).
+pub fn bay_gio_may() -> NaiveDateTime {
+    chrono::Local::now().naive_local()
+}
+
 /// The `additionalRowClass` of the text of a `CustomFormatter`, if it has one.
 pub fn lay_bieu_thuc(custom_formatter: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(custom_formatter).ok()?;

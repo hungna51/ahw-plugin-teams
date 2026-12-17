@@ -39,6 +39,8 @@ pub struct CheDoSp {
     pub mac_dinh: bool,
     pub cot: Vec<String>,
     pub truy_van: String,
+    /// The `CustomFormatter` text of the view, which may hold `additionalRowClass` (G14).
+    pub dinh_dang: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -423,7 +425,7 @@ impl GraphClient {
     pub async fn doc_che_do_sp(&self, n: &Nguon) -> Result<Vec<CheDoSp>, LoiTeams> {
         let (scope, goc) = self.rest_list(n)?;
         let url = format!(
-            "{goc}/views?$select=Id,Title,DefaultView,Hidden,ViewType,ViewType2,ViewQuery&$expand=ViewFields"
+            "{goc}/views?$select=Id,Title,DefaultView,Hidden,ViewType,ViewType2,ViewQuery,CustomFormatter&$expand=ViewFields"
         );
         let yc = YeuCau {
             accept: Some(NOMETADATA),
@@ -461,6 +463,7 @@ impl GraphClient {
                     })
                     .unwrap_or_default(),
                 truy_van: chu(x, "ViewQuery"),
+                dinh_dang: chu(x, "CustomFormatter"),
             })
             .collect())
     }
@@ -540,8 +543,16 @@ impl GraphClient {
 /// One line of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dong {
-    Nhom(String),
-    Don { id: String, o: Vec<String> },
+    /// A group header: its text, how many orders it holds, and 1 or 2 for its depth (G14).
+    Nhom {
+        label: String,
+        count: usize,
+        level: u8,
+    },
+    Don {
+        id: String,
+        o: Vec<String>,
+    },
 }
 
 fn ten_nguoi(v: &Value) -> String {
@@ -605,7 +616,7 @@ fn ngan(s: &str) -> String {
 }
 
 /// The value of a column in a row. The title column `LinkTitle` is `Title` in a row (T0).
-fn gia_tri<'a>(r: &'a Value, c: &str) -> &'a Value {
+pub fn gia_tri<'a>(r: &'a Value, c: &str) -> &'a Value {
     if r[c].is_null() && c.starts_with("LinkTitle") {
         &r["Title"]
     } else {
@@ -667,8 +678,11 @@ pub fn dung_bang(
             } else {
                 k
             };
-            // The text sits in the first column only, so it stays short: no column title.
-            out.push(Dong::Nhom(format!("{}▼ {k} ({dem})", "— ".repeat(sau))));
+            out.push(Dong::Nhom {
+                label: k,
+                count: dem,
+                level: (sau + 1) as u8,
+            });
             gom(&v, &nhom[1..], sau + 1, out, don);
         }
     }
@@ -728,6 +742,13 @@ mod tests {
             json!({"ID": "2", "HAN": "28/09/2026"}),
         ];
         let (_, bang) = dung_bang(&["HAN".into()], &["HAN".into()], &cots, &rows);
-        assert_eq!(bang[0], Dong::Nhom("▼ 28/09/2026 (7)".into()));
+        assert_eq!(
+            bang[0],
+            Dong::Nhom {
+                label: "28/09/2026".into(),
+                count: 7,
+                level: 1
+            }
+        );
     }
 }

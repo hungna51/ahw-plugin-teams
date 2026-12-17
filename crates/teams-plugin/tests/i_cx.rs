@@ -135,7 +135,24 @@ fn cells(r: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c.as_str().unwrap_or("").to_string())
+        .map(|c| match c {
+            Value::String(s) => s.clone(),
+            // G14: a cell may be `{text}`, `{pills}` or `{people}`; its words are read in order.
+            _ => c["text"].as_str().map_or_else(
+                || {
+                    let items = c["pills"].as_array().or(c["people"].as_array());
+                    items
+                        .map(|a| {
+                            fn w(p: &Value) -> Option<&str> {
+                                p["label"].as_str().or(p["name"].as_str())
+                            }
+                            a.iter().filter_map(w).collect::<Vec<_>>().join(", ")
+                        })
+                        .unwrap_or_default()
+                },
+                str::to_owned,
+            ),
+        })
         .collect()
 }
 
@@ -226,15 +243,25 @@ fn i_cx_03_groups_have_header_rows_with_counts_and_an_empty_group() {
     let (sv, rig) = start(vec![views(vs), fields(), rows(rs)]);
     let out = don(&rig, &sv, "Theo trạng thái");
     let r = table(&out)["rows"].as_array().unwrap();
-    let (heads, orders): (Vec<_>, Vec<_>) = r.iter().partition(|x| x.get("id").is_none());
-    let h: Vec<String> = heads.iter().map(|x| cells(x)[0].clone()).collect();
+    // G14: a group is a `group` row with a label, a count and a level, not a line of text.
+    let (heads, orders): (Vec<_>, Vec<_>) = r.iter().partition(|x| x.get("group").is_some());
+    let h: Vec<(String, u64)> = heads
+        .iter()
+        .map(|x| {
+            let g = &x["group"];
+            (
+                g["label"].as_str().unwrap().to_owned(),
+                g["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(h.len(), 3, "{h:?}");
-    assert!(h[0].contains('X') && h[0].contains("(2)"), "{h:?}");
-    assert!(h[1].contains('Y') && h[1].contains("(1)"), "{h:?}");
-    assert!(h[2].contains("(Trống)") && h[2].contains("(1)"), "{h:?}");
+    assert!(h[0].0.contains('X') && h[0].1 == 2, "{h:?}");
+    assert!(h[1].0.contains('Y') && h[1].1 == 1, "{h:?}");
+    assert!(h[2].0.contains("(Trống)") && h[2].1 == 1, "{h:?}");
     assert_eq!(orders.len(), 4);
     assert!(
-        r[0].get("id").is_none() && r[1]["id"] == "1",
+        r[0].get("group").is_some() && r[1]["id"] == "1",
         "header precedes its orders"
     );
 }
