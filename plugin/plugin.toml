@@ -24,13 +24,13 @@ description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
 [[setting]]
 key = "kho_hoan_thanh"
 label = "Thư mục kho hoàn thành"
-kind = "text"
-description = "Các đường dẫn thư mục chứa đơn đã hoàn thành, ngăn cách bằng dấu ; (nếu có nhiều kho)."
+kind = "dir"
+description = "Thư mục chứa đơn đã hoàn thành. Nhiều kho thì gõ thêm đường dẫn, ngăn cách bằng dấu ;."
 
 [[setting]]
 key = "thu_muc_tai"
 label = "Thư mục tải tệp"
-kind = "text"
+kind = "dir"
 description = "Thư mục lưu tệp đính kèm khi bấm Tải tệp ở chi tiết đơn (mặc định: thư mục Downloads)."
 
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
