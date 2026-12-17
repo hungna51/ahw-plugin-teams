@@ -107,6 +107,23 @@ Mọi lỗi REST đi qua `LoiTeams::msg()` như cũ; 401/403 giữ nguyên văn 
 
 **T0 (spike, không vào repo):** với một danh sách thật của người dùng, gọi tay ba request trên, ghi kiểu phản hồi vào test giả (đã xóa tên, GUID, host thật). Kết quả T0 quyết định G1–G5 trước khi viết mã chính.
 
+### Kết quả T0
+
+**Đã chạy ngày 2026-12-17 trên một danh sách đơn thật**, bằng tài khoản đã đăng nhập vào plugin, chỉ đọc SharePoint (tạo thử bốn chế độ xem trong ứng dụng ở máy rồi xóa). Số liệu dưới đây không có tên, id, host. Chưa so với Teams (M-CX-02, người dùng làm).
+
+| # | Kết quả | Hệ quả |
+|---|---|---|
+| G1 | **Đúng.** Token `AllSites.Read` đủ cho `GET views`, `GET fields` và `POST RenderListDataAsStream` (cả `?View=<id>` lẫn `ViewXml`). Không lỗi quyền. | Giữ nguyên quyết định 1. |
+| G2 | **Gần đúng.** Phản hồi có `Row`, `NextHref`, `FirstRow`, `LastRow`; `NextHref` có dạng `?Paged=TRUE&...&View=<id>`, mỗi trang 30 dòng. Ô người là mảng đối tượng (`title`, `email`, `id`...); lựa chọn (cả nhiều lựa chọn) là mảng chuỗi; **ngày là chuỗi `DD/MM/YYYY` theo vùng, không phải ISO**; cột nhóm kèm các khóa `<cột>.COUNT.group` (cỡ nhóm), `<cột>.groupdisp` (chữ hiện), `<cột>.newgroup`. Tên cột nội bộ có dạng mã hóa (`H_x1ea1_nho...`). | Ngày hiện đúng như Teams (giữ chuỗi của máy chủ). Số đếm nhóm lấy từ `COUNT.group` nên không lệ thuộc việc cắt 500 dòng. |
+| — | **Lỗi mã tìm thấy:** cột tiêu đề `LinkTitle` nằm ở khóa `Title` trong dòng, nên cột đầu (mã đơn) hiện trống ở mọi chế độ xem có `LinkTitle`. | Đã sửa (`gia_tri`) và thêm test đơn vị. |
+| G4 | **Sai ở bản trước.** Cả 7 chế độ xem bảng thật đều có `ViewType` = `HTML` và `ViewType2` = `LISTFIXED` hoặc `COMPACTLIST` (chế độ xem ẩn dạng form: `FORMS`). Bản vá "chỉ giữ `ViewType2` rỗng" sẽ loại **mọi** chế độ xem. | Đã sửa: giữ `ViewType2` rỗng hoặc chứa `LIST`. Chưa gặp chế độ xem lịch, Kanban hay ảnh để kiểm. |
+| G2' | Chế độ xem nhóm thật dùng `Collapse="FALSE"` và `GroupLimit="30"` (nhóm cũng phân trang theo 30 nhóm). Dòng vẫn phẳng, đủ dòng của nhóm. Chưa gặp `Collapse="TRUE"`. | Giữ gom nhóm ở plugin; chưa kiểm `Collapse="TRUE"`. |
+| G5 | Nhóm theo cột ngày, cột người đều chạy; nhóm rỗng hiện `(Trống)` với số đếm đúng (31 đơn khớp 31). | |
+| — | "Của tôi" trên cột người (`Eq` + `LookupId`) **chạy và trả 16 đơn**; chưa xác nhận đúng người và chưa biết cột này nhiều người hay một người. | M-CX-03 cần người dùng xem. Chưa cần `Includes`. |
+| — | 7 chế độ xem SharePoint đều mở được; số cột khớp `ViewFields`; 4 chế độ xem tự tạo (khoảng ngày + sắp xếp giảm + nhóm; "của tôi"; "chứa"; "trống" + nhóm) đều chạy. | |
+
+Còn chưa biết: số đếm và thứ tự nhóm có khớp Teams không; chế độ xem lịch/Kanban/ảnh; `Collapse="TRUE"`. Hai điều đầu thuộc M-CX-02.
+
 ## 10. Chia PR (mỗi PR dưới 1500 dòng, vào `main`)
 
 | PR | Nội dung | Gồm test |

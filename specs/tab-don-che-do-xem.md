@@ -1,6 +1,6 @@
 # Spec: Tab Đơn xem theo chế độ xem của danh sách
 
-Trạng thái: **bước 9 Converge: mã xong, chưa thử trên tenant thật**. Spec, plan, checklist, test đã duyệt 2026-12-17. PO đã chốt CX10, CX12, CX13 ngày 2026-12-17. Issue: `hungna51/ahw-plugin-teams#35`. Bổ sung cho GD1 của [plugin-teams.md](plugin-teams.md).
+Trạng thái: **bước 9 Converge: mã ở PR 38, chưa thử trên tenant thật (T0, M-CX-02, M-CX-03 xong; M-CX-01 sửa chưa kiểm lại; M-CX-04 chưa làm)**. Spec, plan, checklist, test đã duyệt 2026-12-17. PO đã chốt CX10, CX12, CX13 ngày 2026-12-17. Issue: `hungna51/ahw-plugin-teams#35`. Bổ sung cho GD1 của [plugin-teams.md](plugin-teams.md).
 
 ## Mục tiêu
 

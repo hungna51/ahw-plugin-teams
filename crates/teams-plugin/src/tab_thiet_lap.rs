@@ -280,7 +280,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         ["them"] | ["them", _] => {
             let gc_ref = gc
                 .as_ref()
-                .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản trước.")?;
+                .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản (Cài đặt › Plugin › Teams) trước.")?;
             let ten = o_chu(&inputs, "ten");
             let nhom = match args {
                 [_, nhom] => *nhom,
@@ -343,7 +343,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             let target = so_nguon.tim(ten_str)?.clone();
             let gc_ref = gc
                 .as_ref()
-                .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản trước.")?;
+                .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản (Cài đặt › Plugin › Teams) trước.")?;
             let ds_cot = rt
                 .block_on(gc_ref.cot_cua_list(&target.site_id, &target.list_id))
                 .map_err(|e| e.msg())?;
@@ -424,7 +424,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             }
         }
     } else {
-        errs.push("Chưa có tài khoản đăng nhập. Hãy mở tab Tài khoản để đăng nhập.".into());
+        errs.push("Chưa có tài khoản đăng nhập. Hãy mở tab Tài khoản (Cài đặt › Plugin › Teams) để đăng nhập.".into());
     }
     let loi_graph = (!errs.is_empty()).then(|| errs.join("\n"));
 

@@ -3,12 +3,10 @@
 
 use serde_json::{Map, Value, json};
 use std::io::Read;
-use teams_graph::cau_hinh::CauHinh;
-use teams_graph::graph_client::GraphClient;
 use teams_graph::loc::BoLoc;
 use teams_graph::nguon::{Nguon, SoNguon};
 use teams_graph::parse_graph::bo_dau;
-use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, kho_token, thu_muc_du_lieu};
+use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
 
 const MAX_HIEN: usize = 500;
 
@@ -61,10 +59,9 @@ pub(crate) fn chon_nguon_tab<'a>(
     };
     match ten {
         Some(t) => so.tim(t),
-        None => so
-            .nguon
-            .first()
-            .ok_or_else(|| "Chưa có nguồn nào. Hãy thêm nguồn ở tab Thiết lập.".into()),
+        None => so.nguon.first().ok_or_else(|| {
+            "Chưa có nguồn nào. Hãy thêm nguồn ở tab Thiết lập (Cài đặt › Plugin › Teams).".into()
+        }),
     }
 }
 
@@ -85,7 +82,7 @@ pub(crate) fn chon_tai_khoan_tab<'a>(
         None => so
             .tai_khoan
             .first()
-            .ok_or_else(|| "Chưa đăng nhập tài khoản nào. Hãy thêm trong tab Tài khoản.".into()),
+            .ok_or_else(|| "Chưa đăng nhập tài khoản nào. Hãy thêm trong tab Tài khoản (Cài đặt › Plugin › Teams).".into()),
     }
 }
 
@@ -104,19 +101,26 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     if so_nguon.nguon.is_empty() {
         return Ok(json!({
             "view": "text",
-            "text": "Chưa có nguồn nào. Hãy mở tab Thiết lập để thêm nguồn."
+            "text": "Chưa có nguồn nào. Hãy mở tab Thiết lập (Cài đặt › Plugin › Teams) để thêm nguồn."
         }));
     }
     let so_tk = SoTaiKhoan::doc(&thu_muc)?;
     if so_tk.tai_khoan.is_empty() {
         return Ok(json!({
             "view": "text",
-            "text": "Chưa có tài khoản nào đăng nhập. Hãy mở tab Tài khoản để đăng nhập."
+            "text": "Chưa có tài khoản nào đăng nhập. Hãy mở tab Tài khoản (Cài đặt › Plugin › Teams) để đăng nhập."
         }));
     }
 
     let nguon = chon_nguon_tab(&so_nguon, o_chu(&inputs, "nguon"), arg_nguon)?;
     let tk = chon_tai_khoan_tab(&so_tk, o_chu(&inputs, "tai_khoan"), arg_tk)?;
+
+    let (gc, rt) = crate::tab_xem::mo_client(tk)?;
+    let canh_bao =
+        match crate::tab_xem::ve_don(&gc, &rt, nguon, tk, (&so_nguon, &so_tk), &thu_muc, &inputs) {
+            Ok(man) => return Ok(man),
+            Err(e) => e,
+        };
 
     let f_tt = o_chu(&inputs, "trang_thai");
     let f_nl = o_chu(&inputs, "nguoi_lam");
@@ -131,12 +135,6 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     };
     nguon.kiem_bo_loc(&loc)?;
 
-    let gc = GraphClient::new(CauHinh::tu_moi_truong()?, kho_token(), tk.clone())
-        .map_err(|e| e.msg())?;
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
     let ds = rt.block_on(gc.tai_danh_sach(nguon)).map_err(|e| e.msg())?;
 
     let tim_norm = bo_dau(f_tim);
@@ -162,16 +160,17 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         })
         .collect();
 
-    let tom_tat = if tong > MAX_HIEN {
-        format!(
-            "Có {tong} đơn khớp bộ lọc, đang hiện {MAX_HIEN} đơn đầu. Hãy lọc hoặc tìm theo mã đơn để thu gọn."
-        )
-    } else {
-        format!(
-            "Nguồn: {} · Tài khoản: {} · Có {tong} đơn khớp (bấm một dòng để xem chi tiết).",
-            nguon.ten, tk.nhan
-        )
-    };
+    let tom_tat = format!("Không đọc được chế độ xem ({canh_bao}). Đang hiện bảng đơn thường.\n")
+        + &if tong > MAX_HIEN {
+            format!(
+                "Có {tong} đơn khớp bộ lọc, đang hiện {MAX_HIEN} đơn đầu. Hãy lọc hoặc tìm theo mã đơn để thu gọn."
+            )
+        } else {
+            format!(
+                "Nguồn: {} · Tài khoản: {} · Có {tong} đơn khớp (bấm một dòng để xem chi tiết).",
+                nguon.ten, tk.nhan
+            )
+        };
     let ds_nguon: Vec<String> = so_nguon.nguon.iter().map(|n| n.ten.clone()).collect();
     let ds_tk: Vec<String> = so_tk.tai_khoan.iter().map(|t| t.nhan.clone()).collect();
 

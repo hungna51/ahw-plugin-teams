@@ -3,6 +3,7 @@
 use crate::hanh_dong::chu;
 use serde_json::{Map, Value, json};
 use std::path::Path;
+use teams_graph::bieu_mau::quen_bieu_mau;
 use teams_graph::chat::{
     body_mo_dau, body_mo_dau_the, body_tin_kem_tep, body_tra_loi, doc_hoi_thoai, gan_mentions,
     html_mo_dau, tag_html, tao_dinh_kem_the_adaptive, ten_tep_khong_trung, them_hoi_thoai,
@@ -103,7 +104,7 @@ pub async fn sua_don(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Va
         .and_then(Value::as_object)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| loi("Thiếu tham số `sua`: đối tượng vai cột → giá trị mới"))?;
-    let (cots, mut d) = gc.tai_mot_don(n, don).await?;
+    let (cots, d) = gc.tai_mot_don(n, don).await?;
     let mut thanh_vien = None;
     let mut doi: Vec<(&CotList, GiaTriSua)> = Vec::new();
     for (ten_vai, v) in sua {
@@ -121,17 +122,59 @@ pub async fn sua_don(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Va
         }
         doi.push((c, moi));
     }
+    ghi_cac_cot(gc, n, don, &d.etag, &doi).await?;
+    let vai_da_sua: Vec<&String> = sua.keys().collect();
+    Ok(json!({ "don": don, "da_sua": vai_da_sua, "tai_khoan": gc.tai_khoan().nhan }))
+}
+
+/// Writes the changes in one PATCH. Someone else's edit meanwhile: read again, try once more.
+/// The format of the list is forgotten after a write, so the next screen reads it again (G13 N4).
+async fn ghi_cac_cot(
+    gc: &GraphClient,
+    n: &Nguon,
+    don: &str,
+    etag: &str,
+    doi: &[(&CotList, GiaTriSua)],
+) -> Kq<()> {
     let refs: Vec<(&CotList, &GiaTriSua)> = doi.iter().map(|(c, v)| (*c, v)).collect();
     let body = body_sua_don(&refs);
-    if let Err(e) = gc.sua_don(n, don, &d.etag, &body).await {
+    if let Err(e) = gc.sua_don(n, don, etag, &body).await {
         if !matches!(e, LoiTeams::DonDaDoi(_)) {
             return Err(e);
         }
-        d = gc.tai_mot_don(n, don).await?.1;
+        let d = gc.tai_mot_don(n, don).await?.1;
         gc.sua_don(n, don, &d.etag, &body).await?;
     }
-    let vai_da_sua: Vec<&String> = sua.keys().collect();
-    Ok(json!({ "don": don, "da_sua": vai_da_sua, "tai_khoan": gc.tai_khoan().nhan }))
+    quen_bieu_mau(&n.list_id);
+    Ok(())
+}
+
+/// `luu`: writes the columns named in `cot` (internal name → new value; `null` empties the
+/// column), and only those (G13 items 22, 26, 29).
+pub async fn luu_cot(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Value>) -> Kq<Value> {
+    let cot_moi = ts
+        .get("cot")
+        .and_then(Value::as_object)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| loi("Không có ô nào đổi để lưu."))?;
+    let (cots, d) = gc.tai_mot_don(n, don).await?;
+    let mut thanh_vien = None;
+    let mut doi: Vec<(&CotList, GiaTriSua)> = Vec::new();
+    for (ten, v) in cot_moi {
+        let c = cots
+            .iter()
+            .find(|c| &c.ten == ten)
+            .ok_or_else(|| loi(format!("Cột `{ten}` không có hoặc không sửa được")))?;
+        let moi = gia_tri(gc, n, c, v, &mut thanh_vien).await?;
+        if let Some(sai) = kiem_tra(c, &moi) {
+            return Err(loi(sai));
+        }
+        doi.push((c, moi));
+    }
+    ghi_cac_cot(gc, n, don, &d.etag, &doi).await?;
+    Ok(
+        json!({ "don": don, "da_sua": cot_moi.keys().collect::<Vec<_>>(), "tai_khoan": gc.tai_khoan().nhan }),
+    )
 }
 
 /// `dinh-tep`: attaches files to the order, renaming one that would clash with an existing attachment.
@@ -158,6 +201,7 @@ pub async fn dinh_tep(
         da_co.push(t.ten.clone());
         da_dinh.push(t.ten);
     }
+    quen_bieu_mau(&n.list_id);
     Ok(json!({ "don": don, "tep": da_dinh, "tai_khoan": gc.tai_khoan().nhan }))
 }
 
