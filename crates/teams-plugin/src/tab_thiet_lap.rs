@@ -115,11 +115,11 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
     if !nhom_choices.is_empty() && !kenh_choices.is_empty() && !list_choices.is_empty() {
         them_actions.push(json!({
             "label": "Thêm nguồn",
-            "command": ["teams-plugin.exe", "tab", "thiet-lap", "them"],
+            // The group is the one chosen above: channels and lists below belong to it.
+            "command": ["teams-plugin.exe", "tab", "thiet-lap", "them", nhom_chon],
             "timeout_s": 60,
             "inputs": [
-                { "name": "ten", "label": "Tên nguồn", "kind": "text", "required": true },
-                { "name": "nhom", "label": "Nhóm Teams", "kind": "choice", "choices": nhom_choices, "default": nhom_chon },
+                { "name": "ten", "label": format!("Tên nguồn (nhóm {ten_nhom_chon})"), "kind": "text", "required": true },
                 { "name": "kenh", "label": "Kênh", "kind": "choice", "choices": kenh_choices, "default": kenh_ds[0].0 },
                 { "name": "danh_sach", "label": "Danh sách", "kind": "choice", "choices": list_choices, "default": list_ds[0].list_id }
             ]
@@ -132,7 +132,7 @@ fn dung_man_hinh(v: &ViewThietLap<'_>) -> Value {
         "text": if nhom_ds.is_empty() {
             format!("{chao}\nChưa tải được danh sách nhóm Teams.")
         } else {
-            format!("{chao}\nNhóm đang chọn: {ten_nhom_chon} ({} kênh, {} danh sách).", kenh_ds.len(), list_ds.len())
+            format!("{chao}\nNhóm đang chọn: {ten_nhom_chon} ({} kênh, {} danh sách).\nMuốn thêm nguồn của nhóm khác: chọn nhóm rồi bấm Đổi nhóm trước.", kenh_ds.len(), list_ds.len())
         }
     });
     if !them_actions.is_empty() {
@@ -251,12 +251,15 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
 
     let thong_bao: Option<String> = match args {
         [] | ["chon-nhom"] | ["chon-nguon"] => None,
-        ["them"] => {
+        ["them"] | ["them", _] => {
             let gc_ref = gc
                 .as_ref()
                 .ok_or("Chưa đăng nhập tài khoản nào. Hãy đăng nhập ở tab Tài khoản trước.")?;
             let ten = o_chu(&inputs, "ten");
-            let nhom = o_chu(&inputs, "nhom");
+            let nhom = match args {
+                [_, nhom] => *nhom,
+                _ => o_chu(&inputs, "nhom"),
+            };
             let kenh = o_chu(&inputs, "kenh");
             let list_id = o_chu(&inputs, "danh_sach");
             if nhom.is_empty() || kenh.is_empty() || list_id.is_empty() {
