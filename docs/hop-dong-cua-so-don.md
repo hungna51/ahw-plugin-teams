@@ -46,6 +46,7 @@ Vào: `{"don": "7"}`.
     { "name": "NL", "label": "Người làm", "kind": "person", "editable": true, "required": false,
       "value": ["Trần Thị B"], "choices": [ { "value": "Trần Thị B", "label": "Trần Thị B" } ] }
   ] } ] },
+  "tab": [ { "ten": "ai", "nhan": "AI", "khung": "job", "sau": "chat", "ma_don": "AB-7" } ],
   "cot": [ { "ten": "TT", "ten_hien": "Trạng thái", "kieu": "choice", "nhieu": false,
              "lua_chon": [ { "gia_tri": "X", "mau": "#F2C94C" } ] } ],
   "quyen": { "sua": true, "loi": null },
@@ -59,6 +60,7 @@ Vào: `{"don": "7"}`.
 | `form.groups[].fields[].kind` | `text`, `multiline`, `number`, `date`, `datetime`, `choice`, `multichoice`, `person`, `link`. Giá trị `value`: chữ; số là số JSON; `date` là `yyyy-mm-dd`; `datetime` là `yyyy-mm-ddThh:mm`; `multichoice` và `person` là danh sách chữ (người: tên hiển thị). Ô trống: **không có** khóa `value`. |
 | `…fields[].editable` | `true` chỉ khi **cả** ba đúng: tài khoản có quyền sửa đơn, cột sửa được, và (với `person`) đọc được danh sách thành viên. Không có quyền thì mọi ô `false`. |
 | `…fields[].choices` | Có ở `choice`, `multichoice`, `person`. `color` (`#RRGGBB`) chỉ có khi cột định dạng màu; thiếu thì AHW lấy màu cố định theo tên (G16 điều 18.4). Giá trị đang có mà danh sách không còn thì được thêm vào cuối. Người: các thành viên kênh của nguồn. |
+| `tab` | Tab thêm của cửa sổ (G17 điều 24), luôn đúng một mục: `ten` `"ai"`, `nhan` `"AI"`, `khung` `"job"` (kiểu khung do **AHW** vẽ và tự điền từ lần chạy workflow; plugin không chạy AI, không trả dữ liệu job), `sau` `"chat"` (đặt sau các tab "Re: <mã>"), `ma_don` = cột mã đơn (cột `Title`, đúng `don.ma`): tham số `ma_don` AHW truyền cho workflow và khóa tìm job. Không thêm lệnh con hay `[[tool]]`. |
 | `cot` | Định nghĩa cột **đúng khung `cot[]` của `hop-dong-tab-don.md`** (`ten`, `ten_hien`, `kieu`, `nhieu`, `lua_chon`, `mau_nguoi`). Dùng khi cần `nhieu` (người một hay nhiều người) hay danh sách nhãn có màu theo thứ tự SharePoint. |
 | `quyen.sua` | Quyền sửa đơn theo `effectiveBasePermissions` (bit `EditListItems`). `false` thì cửa sổ ở chế độ **chỉ xem** (G16 điều 18.7): khóa ô, ẩn Save, khóa thêm/xóa tệp. |
 | `quyen.loi` | Chữ lỗi khi không đọc được quyền; lúc đó `sua` là `false` (an toàn: chỉ xem). |
