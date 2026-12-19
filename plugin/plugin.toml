@@ -39,6 +39,7 @@ label = "Cột chuỗi trò chuyện"
 kind = "text"
 description = "Tên trong của các cột đơn giữ mã chuỗi Teams, ngăn cách bằng dấu , hoặc ;. Cửa sổ đơn đọc tối đa 2 chuỗi từ các cột này. Bỏ trống thì dùng cột teamsConversationMetadata."
 
+[[setting]]
 key = "tag_mac_dinh"
 label = "Tag lọc nhanh mặc định"
 kind = "text"
