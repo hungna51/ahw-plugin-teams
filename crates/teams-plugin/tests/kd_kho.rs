@@ -182,3 +182,113 @@ fn kd_vai_chu_y_co_trong_tat_ca_va_trong_giao_dien_thiet_lap() {
         "CY"
     );
 }
+
+fn dung_tim(rig: &Rig, lo: &[BanGhi]) {
+    let mut k = Kho::mo(&rig.data(), "l1", "N1", "AI", &vai_n1()).unwrap();
+    k.ghi_lo(lo).unwrap();
+}
+
+fn mau() -> Vec<BanGhi> {
+    vec![
+        BanGhi::moi(1, "A-100", &["Nguyễn Văn A"], &["Lê C"], "gấp", "t"),
+        BanGhi::moi(2, "A-200", &["Trần Hùng"], &[], "", "t"),
+    ]
+}
+
+#[test]
+fn kd_cmd_tim_ket_qua_va_co() {
+    let rig = rig();
+    dung_tim(&rig, &mau());
+    let (ok, out, _) = chay_vao(
+        &rig,
+        &["kho", "tim", "N1", "AI"],
+        &json!({"chuoi": "nguyen van"}),
+    );
+    assert!(ok);
+    assert_eq!(out["ids"], json!([1]));
+    assert_eq!(out["tong"], 1);
+    assert_eq!(out["bi_cat"], false);
+    assert_eq!(out["cu"], true, "never updated");
+    assert_eq!(
+        (out["dang_lap"].as_bool(), out["tam"].as_bool()),
+        (Some(true), Some(false))
+    );
+    // same input under `inputs` (AHW button form) and with `nguoi` and `gioi_han`
+    let vao = json!({"inputs": {"chuoi": "a-", "nguoi": ["Trần Hùng"], "gioi_han": 5}});
+    let (_, out, _) = chay_vao(&rig, &["kho", "tim", "N1", "AI"], &vao);
+    assert_eq!(out["ids"], json!([2]));
+    let (_, out, _) = chay_vao(
+        &rig,
+        &["kho", "tim", "N1", "AI"],
+        &json!({"chuoi": "", "gioi_han": 1}),
+    );
+    assert_eq!(
+        (out["ids"].clone(), out["tong"].clone()),
+        (json!([]), json!(0))
+    );
+}
+
+#[test]
+fn kd_cmd_tim_chua_co_kho_thi_rong_dang_lap_va_khong_tao_tep() {
+    let rig = rig();
+    for lenh in ["tim", "goi-y", "nguoi"] {
+        let (ok, out, _) = chay_vao(&rig, &["kho", lenh, "N1", "AI"], &json!({"chuoi": "a"}));
+        assert!(ok, "{lenh}");
+        assert!(out.to_string().contains("[]"), "{out}");
+    }
+    assert!(!rig.data().join("kho.sqlite").exists());
+}
+
+#[test]
+fn kd_cmd_goi_y_va_nguoi() {
+    let rig = rig();
+    dung_tim(&rig, &mau());
+    let (ok, out, _) = chay_vao(
+        &rig,
+        &["kho", "goi-y", "N1", "AI"],
+        &json!({"chuoi": "nguyen", "toi_da": 6}),
+    );
+    assert!(ok);
+    assert_eq!(
+        out["goi_y"],
+        json!([{"loai": "nguoi_lam", "gia_tri": "Nguyễn Văn A", "so_don": 1}])
+    );
+    assert_eq!(out["dang_lap"], true);
+    let (_, out, _) = chay_vao(
+        &rig,
+        &["kho", "nguoi", "N1", "AI"],
+        &json!({"chuoi": "hung"}),
+    );
+    assert_eq!(out["nguoi"], json!([{"ten": "Trần Hùng", "so_don": 1}]));
+}
+
+/// KD-17: whole command (process start, open, search) over 30,000 rows under 200 ms.
+#[test]
+#[ignore]
+fn kd_17_30k_ban_ghi_ca_lenh_duoi_200ms() {
+    let rig = rig();
+    let lo: Vec<BanGhi> = (0..30_000)
+        .map(|i| {
+            BanGhi::moi(
+                i,
+                &format!("D-{i}"),
+                &[&format!("Nguyễn Văn {}", i % 50)],
+                &[&format!("Lê Thị {}", i % 30)],
+                &format!("khung nhôm số {i} sơn trắng"),
+                "t",
+            )
+        })
+        .collect();
+    for c in lo.chunks(5000) {
+        dung_tim(&rig, c);
+    }
+    // warm the file cache once, then time a fresh process
+    let q = json!({"chuoi": "nguyen van 7 son"});
+    chay_vao(&rig, &["kho", "tim", "N1", "AI"], &q);
+    let t = std::time::Instant::now();
+    let (ok, out, _) = chay_vao(&rig, &["kho", "tim", "N1", "AI"], &q);
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!("kho tim (30000 don, tong {}): {ms:.0} ms", out["tong"]);
+    assert!(ok);
+    assert!(ms < 200.0, "{ms} ms");
+}

@@ -167,6 +167,9 @@ fn ket_noi(tep: &Path) -> rusqlite::Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // A search scans the whole store: map the file and keep 64 MB of pages instead of 2 MB.
+    conn.query_row("PRAGMA mmap_size = 268435456", [], |_| Ok(()))?;
+    conn.pragma_update(None, "cache_size", -65536)?;
     // Deleted names must not linger in free pages.
     conn.pragma_update(None, "secure_delete", "ON")?;
     let doc = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
@@ -613,4 +616,218 @@ pub fn xoa_tai_khoan(thu_muc: &Path, nhan: &str) -> Result<i64, String> {
     let n = xoa_cac(&conn, "tai_khoan = ?1", nhan)?;
     xoa_mo_coi(&conn, thu_muc).map_err(loi)?;
     Ok(n)
+}
+
+/// Hard cap on ids returned by `tim`: SharePoint takes at most 500 values in `ID In`.
+pub const TIM_TOI_DA: usize = 500;
+/// Characters kept around the match in a `chu_y` suggestion.
+const CUM_CHU_Y: usize = 40;
+/// A store updated longer ago than this is `cu` (spec G15, N5).
+const CU_SAU_GIAY: i64 = 300;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KetQuaTim {
+    pub ids: Vec<i64>,
+    pub tong: i64,
+    pub bi_cat: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoiY {
+    /// `ma`, `nguoi_lam`, `nguoi_check` or `chu_y`.
+    pub loai: &'static str,
+    /// Original accented text.
+    pub gia_tri: String,
+    pub so_don: i64,
+}
+
+/// True when the store was never updated or not within the last 5 minutes.
+pub fn cu(cap_nhat: Option<&str>) -> bool {
+    cap_nhat
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .is_none_or(|t| (chrono::Utc::now() - t.to_utc()).num_seconds() > CU_SAU_GIAY)
+}
+
+/// Folded words of a query; empty for a blank query.
+fn tu_khoa(chuoi: &str) -> Vec<String> {
+    bo_dau(chuoi).split_whitespace().map(String::from).collect()
+}
+
+impl Kho {
+    /// Orders where every word of `chuoi` is a substring of `tim` and every name in `nguoi`
+    /// is exactly one of the two people fields. Rank: code prefix, people, note; ties: longer
+    /// then larger code first (same as a numeric order for codes of one pattern).
+    /// A blank `chuoi` with no `nguoi` finds nothing.
+    pub fn tim(
+        &mut self,
+        chuoi: &str,
+        nguoi: &[String],
+        gioi_han: usize,
+    ) -> Result<KetQuaTim, String> {
+        let tu = tu_khoa(chuoi);
+        if tu.is_empty() && nguoi.is_empty() {
+            return Ok(KetQuaTim {
+                ids: vec![],
+                tong: 0,
+                bi_cat: false,
+            });
+        }
+        let gioi_han = gioi_han.min(TIM_TOI_DA);
+        let mut dk = String::from("khoa = ?");
+        let mut ps = vec![self.khoa.clone()];
+        for t in &tu {
+            dk += " AND instr(tim, ?) > 0";
+            ps.push(t.clone());
+        }
+        for n in nguoi {
+            dk += " AND (instr(char(10)||nguoi_lam||char(10), char(10)||?||char(10)) > 0
+                      OR instr(char(10)||nguoi_check||char(10), char(10)||?||char(10)) > 0)";
+            ps.extend([n.clone(), n.clone()]);
+        }
+        // Rank in Rust over the matches only: SQLite's sorter was 5x slower than the scan itself.
+        let sql = format!("SELECT id, ma, tim, nguoi_lam, nguoi_check FROM kho_don WHERE {dk}");
+        let mut hang: Vec<(u8, i64, String, i64)> = self.thu_lai(|k| {
+            let mut cau = k.conn.prepare_cached(&sql)?;
+            let mut rows = cau.query(params_from_iter(&ps))?;
+            let mut v = vec![];
+            while let Some(r) = rows.next()? {
+                let (id, ma, tim, nl, nc): (i64, String, String, String, String) =
+                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                let hang = match tu.first() {
+                    Some(dau) if tim.starts_with(dau.as_str()) => 0,
+                    // The people sit between the code and the note inside `tim`.
+                    Some(_) => {
+                        let nguoi: String = tim
+                            .chars()
+                            .skip(ma.chars().count() + 1)
+                            .take(nl.chars().count() + nc.chars().count() + 1)
+                            .collect();
+                        u8::from(!tu.iter().any(|t| nguoi.contains(t.as_str()))) + 1
+                    }
+                    None => 0,
+                };
+                v.push((hang, ma.chars().count() as i64, ma, id));
+            }
+            Ok(v)
+        })?;
+        // Rank, then longer code, then larger code, then larger id.
+        hang.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(b.1.cmp(&a.1))
+                .then_with(|| b.2.cmp(&a.2))
+                .then(b.3.cmp(&a.3))
+        });
+        let tong = hang.len() as i64;
+        Ok(KetQuaTim {
+            ids: hang.into_iter().take(gioi_han).map(|h| h.3).collect(),
+            tong,
+            bi_cat: tong > TIM_TOI_DA as i64,
+        })
+    }
+
+    /// Up to `toi_da` suggestions from code, doer, checker and note, matching the whole folded
+    /// `chuoi` as a substring. Order: prefix match, more orders, then text.
+    pub fn goi_y(&mut self, chuoi: &str, toi_da: usize) -> Result<Vec<GoiY>, String> {
+        let q = bo_dau(chuoi);
+        if q.is_empty() {
+            return Ok(vec![]);
+        }
+        self.thu_lai(|k| {
+            // shortcut: scans at most 3000 matching rows (PK order); a broader query suggests from those, narrow it for the rest.
+            let mut cau = k.conn.prepare_cached(
+                "SELECT ma, nguoi_lam, nguoi_check, chu_y FROM kho_don WHERE khoa = ?1 AND instr(tim, ?2) > 0 LIMIT 3000",
+            )?;
+            let mut hang = cau.query(params![k.khoa, q])?;
+            let mut dem: BTreeMap<(&'static str, String), i64> = BTreeMap::new();
+            let mut gap = |loai, gia_tri: &str| {
+                if !gia_tri.is_empty() && bo_dau(gia_tri).contains(&q) {
+                    *dem.entry((loai, gia_tri.to_string())).or_insert(0) += 1;
+                }
+            };
+            while let Some(h) = hang.next()? {
+                gap("ma", &h.get::<_, String>(0)?);
+                for (loai, cot) in [("nguoi_lam", 1), ("nguoi_check", 2)] {
+                    let ten: String = h.get(cot)?;
+                    // The same name twice in one field counts one order.
+                    let mut da: Vec<&str> = vec![];
+                    for t in ten.split(NGAN_TEN) {
+                        if !da.contains(&t) {
+                            da.push(t);
+                            gap(loai, t);
+                        }
+                    }
+                }
+                if let Some(cum) = cum_chu_y(&h.get::<_, String>(3)?, &q) {
+                    gap("chu_y", &cum);
+                }
+            }
+            let mut v: Vec<(bool, GoiY, String)> = dem
+                .into_iter()
+                .map(|((loai, gia_tri), so_don)| {
+                    let f = bo_dau(&gia_tri);
+                    (!f.starts_with(&q), GoiY { loai, gia_tri, so_don }, f)
+                })
+                .collect();
+            const THU_TU: [&str; 4] = ["ma", "nguoi_lam", "nguoi_check", "chu_y"];
+            v.sort_by(|a, b| {
+                let pos = |g: &GoiY| THU_TU.iter().position(|l| *l == g.loai);
+                (a.0, -a.1.so_don, &a.2, &a.1.gia_tri, pos(&a.1)).cmp(&(b.0, -b.1.so_don, &b.2, &b.1.gia_tri, pos(&b.1)))
+            });
+            Ok(v.into_iter().take(toi_da).map(|x| x.1).collect())
+        })
+    }
+
+    /// Distinct people from both person fields with their order count, most orders first.
+    /// `chuoi` filters by folded words (blank: everyone).
+    pub fn nguoi(&mut self, chuoi: &str, gioi_han: usize) -> Result<Vec<(String, i64)>, String> {
+        let tu = tu_khoa(chuoi);
+        self.thu_lai(|k| {
+            let mut dk = String::from("khoa = ?");
+            let mut ps = vec![k.khoa.clone()];
+            for t in &tu {
+                dk += " AND instr(tim, ?) > 0";
+                ps.push(t.clone());
+            }
+            let mut cau = k.conn.prepare(&format!(
+                "SELECT nguoi_lam, nguoi_check FROM kho_don WHERE {dk} AND (nguoi_lam <> '' OR nguoi_check <> '')"
+            ))?;
+            let mut hang = cau.query(params_from_iter(&ps))?;
+            let mut dem: BTreeMap<String, i64> = BTreeMap::new();
+            while let Some(h) = hang.next()? {
+                let (a, b): (String, String) = (h.get(0)?, h.get(1)?);
+                let mut da: Vec<&str> = vec![];
+                for t in a.split(NGAN_TEN).chain(b.split(NGAN_TEN)) {
+                    if !t.is_empty() && !da.contains(&t) {
+                        da.push(t);
+                        *dem.entry(t.to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+            let mut v: Vec<(String, i64)> = dem
+                .into_iter()
+                .filter(|(n, _)| {
+                    let f = bo_dau(n);
+                    tu.iter().all(|t| f.contains(t.as_str()))
+                })
+                .collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            v.truncate(gioi_han);
+            Ok(v)
+        })
+    }
+}
+
+/// About 40 characters of the note around the first folded match of `q`.
+fn cum_chu_y(chu_y: &str, q: &str) -> Option<String> {
+    let f = bo_dau(chu_y);
+    let vi_tri = f[..f.find(q)?].chars().count();
+    // shortcut: if folding changed the length (loose combining marks), cut the folded text instead.
+    let goc: Vec<char> = if chu_y.chars().count() == f.chars().count() {
+        chu_y.chars().collect()
+    } else {
+        f.chars().collect()
+    };
+    let bat_dau = vi_tri.saturating_sub(CUM_CHU_Y.saturating_sub(q.chars().count()) / 2);
+    let cum: String = goc.iter().skip(bat_dau).take(CUM_CHU_Y).collect();
+    Some(cum.trim().to_string())
 }
