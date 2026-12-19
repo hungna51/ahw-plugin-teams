@@ -1,5 +1,7 @@
 # Hợp đồng tab Đơn (plugin ↔ AHW)
 
+> **Phạm vi PR này (A):** chỉ có `cot`, `cot_hien`, `columns`, `ap_dung`, `ds_che_do_xem`, `ghi_chu`, các chế độ xem và lệnh `che-do-xem-luu`; `dong` luôn rỗng. Truy vấn CAML (`lo`, `con_tro`, dòng, dòng nhóm, `tong`, `tag`/`ids`) ở PR kế (B).
+
 Áp dụng từ G14 v2 (việc B1). Mọi tên trường dưới đây đã có trong code; chỗ nào **mới** thì ghi rõ. Mọi ví dụ là dữ liệu bịa.
 
 Lệnh: `teams-plugin tab don [nguon [tai_khoan]]`. Đối số CLI giữ nguyên. **Tab trong app không có input `tai_khoan`**: tab luôn dùng tài khoản mặc định `mac_dinh_workflow`; đối số `tai_khoan` thứ hai của lệnh CLI và công cụ vẫn có (G14 điều 2).
@@ -49,7 +51,7 @@ Giá trị trong `loc`:
 - `"@Me"`: người đang đăng nhập (chỉ cột người; email của tài khoản mặc định).
 - `{"tuong_doi": "qua_han" | "hom_nay" | "7_ngay"}` (chỉ cột ngày): quá hạn (nhỏ hơn hôm nay **và** trạng thái không phải "Đã hoàn thành", "Đã nhập giá"; cột trạng thái lấy theo vai `trang_thai` của nguồn), đúng hôm nay, từ hôm nay đến 7 ngày tới. Danh sách trạng thái xong cố định trong mã; B6 cho cấu hình.
 
-Cột sai tên, giá trị sai dạng, quá giới hạn: lệnh thoát mã 1, thông báo tiếng Việt ở stderr nêu cột; không có yêu cầu nào gửi tới SharePoint.
+Cột sai tên, giá trị sai dạng, quá giới hạn (50 giá trị mỗi cột, 100 giá trị tất cả các cột; không lọc và không sắp xếp được cột nhiều dòng; không sắp xếp được cột nhiều giá trị): lệnh thoát mã 1, thông báo tiếng Việt ở stderr nêu cột; không gửi truy vấn dữ liệu.
 
 Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `RenderListDataAsStream`), nên số đếm đúng cả khi chưa tải hết.
 
@@ -112,7 +114,7 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 
 ## Chế độ xem
 
-- Có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất) và **`Tiến độ`** = nhóm một cấp theo cột có **vai `han`** của nguồn (ở nguồn Báo giá, vai đó gán cho "Dữ liệu hoàn thành"; không có tên cột nào ghi cứng). Nguồn chưa gán vai `han` thì chọn Tiến độ báo lỗi nêu vai thiếu.
+- Có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất) và **`Tiến độ`** = nhóm một cấp theo cột có **vai `han`** của nguồn (cột hạn hoàn thành của nguồn; không có tên cột nào ghi cứng). Nguồn chưa gán vai `han` thì chọn Tiến độ báo lỗi nêu vai thiếu.
 - Chế độ xem đã lưu = tên + `{nhom, sap_xep, loc}`, lưu **trên máy** theo danh sách (`che-do-xem.json` trong thư mục dữ liệu của plugin). Tệp này **tách** khỏi `views.json` của chế độ xem cũ. Tên không trùng (bỏ dấu, không phân biệt hoa thường) với `ALL`, `Tiến độ` và chế độ xem khác; 1 đến 80 ký tự.
 - Tệp lưu hỏng: tab báo trong `ghi_chu`, tệp giữ nguyên, không bị ghi đè.
 
@@ -127,6 +129,7 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 
 ## Giới hạn đã biết
 
+- Ô trống xếp **đầu** khi sắp xếp tăng dần (SharePoint làm vậy); spec G14 điều 6.3 muốn xuống cuối. Chưa xử lý, ghi ở `quyet-dinh.md`.
 - Chưa nhận `tag`, `ids` (B5, B6).
 - Màu dòng lấy từ định dạng của chế độ xem mặc định của SharePoint; cột nào định dạng cần mà không nằm trong `cot_hien` thì không có giá trị khi tính màu.
 - Sắp xếp theo cột chưa lập chỉ mục trên danh sách quá 5000 đơn có thể bị SharePoint từ chối; thông báo của Microsoft được chuyển nguyên văn.

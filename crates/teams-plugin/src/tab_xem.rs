@@ -490,7 +490,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
 }
 
 /// The value of `[$Column]`, `[$Column.title]` or `[$Column.email]` in a row (G14 item 19).
-pub(crate) fn cot_cua_dong(r: &Value, ten: &str) -> Option<Value> {
+fn cot_cua_dong(r: &Value, ten: &str) -> Option<Value> {
     let (cot, phan) = match ten.split_once('.') {
         Some((c, p)) => (c, Some(p)),
         None => (ten, None),
@@ -536,13 +536,7 @@ fn tach_gia_tri(v: &Value, nhieu: bool) -> Vec<String> {
 }
 
 /// A cell as the AHW table takes it: pills for choices, people for person columns, else text.
-pub(crate) fn o_giau(
-    loai: &str,
-    v: &Value,
-    text: &str,
-    mo_ta: Option<&MoTaBieuMau>,
-    ten: &str,
-) -> Value {
+fn o_giau(loai: &str, v: &Value, text: &str, mo_ta: Option<&MoTaBieuMau>, ten: &str) -> Value {
     let cot = mo_ta.and_then(|m| m.cot(ten));
     match loai {
         "Choice" | "MultiChoice" => {

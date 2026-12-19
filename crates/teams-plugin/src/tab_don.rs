@@ -118,7 +118,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
 
     let (gc, rt) = crate::tab_xem::mo_client(tk)?;
     if stdin.get("truy_van").is_some() {
-        return crate::tab_bang_don::tra_loi(&gc, &rt, nguon, tk, &thu_muc, &stdin);
+        return crate::tab_bang_don::tra_loi(&gc, &rt, nguon, &thu_muc, &stdin);
     }
     let canh_bao = match crate::tab_xem::ve_don(&gc, &rt, nguon, tk, &so_nguon, &thu_muc, &inputs) {
         Ok(man) => return Ok(man),

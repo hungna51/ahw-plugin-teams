@@ -76,7 +76,7 @@ pub struct CheDoXem {
     pub nhom: Vec<String>,
 }
 
-pub(crate) fn esc(s: &str) -> String {
+fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

@@ -1,22 +1,18 @@
 //! The Orders tab as data (G14 v2, `docs/hop-dong-tab-don.md`): AHW sends a query under
-//! `truy_van`, the plugin answers with the column definitions, the rows (and group rows) of one
-//! page, and a cursor. Group, sort and filter run in SharePoint. Also `tab che-do-xem-luu`,
-//! which saves, renames and deletes the views of the user.
+//! `truy_van`, the plugin answers with the column definitions and the views. Also
+//! `tab che-do-xem-luu`, which saves, renames and deletes the views of the user.
 
 use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin, lay_inputs, o_chu};
-use crate::tab_xem::{cot_cua_dong, mo_client, o_giau};
+use crate::tab_xem::mo_client;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::SystemTime;
 use teams_graph::bieu_mau::{Cot, bieu_mau_tai};
-use teams_graph::bieu_thuc::{BoiCanh, bay_gio_may, lay_bieu_thuc, mau_dong};
 use teams_graph::che_do_luu::{ALL, SoLuu, TIEN_DO, tien_do};
-use teams_graph::che_do_xem::{gia_tri, o_chu as o_chu_sp};
 use teams_graph::graph_client::GraphClient;
-use teams_graph::nguon::{Nguon, SoNguon, Vai};
-use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
-use teams_graph::truy_van::{BoBa, LO_MAC_DINH, LO_TOI_DA, Muc, kiem_con_tro, viewxml, xep_muc};
+use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
+use teams_graph::truy_van::BoBa;
 
 type Rt = tokio::runtime::Runtime;
 
@@ -83,24 +79,6 @@ fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
     ds
 }
 
-fn ma_hoa_con_tro(href: &str, nhom: &[String]) -> String {
-    json!({"h": href, "g": nhom}).to_string()
-}
-
-fn giai_con_tro(s: &str) -> Result<(String, Vec<String>), String> {
-    let loi = || "`con_tro` không hợp lệ".to_string();
-    let v: Value = serde_json::from_str(s).map_err(|_| loi())?;
-    let h = v["h"].as_str().ok_or_else(loi)?;
-    kiem_con_tro(h)?;
-    let g = v["g"]
-        .as_array()
-        .ok_or_else(loi)?
-        .iter()
-        .map(|x| x.as_str().map(str::to_string).ok_or_else(loi))
-        .collect::<Result<_, _>>()?;
-    Ok((h.to_string(), g))
-}
-
 /// The columns of the table: those of the default SharePoint view, else the role columns.
 fn cot_hien(sp: &[teams_graph::che_do_xem::CheDoSp], n: &Nguon, cots: &[Cot]) -> Vec<String> {
     let mut ds: Vec<String> = sp
@@ -125,17 +103,10 @@ fn cot_hien(sp: &[teams_graph::che_do_xem::CheDoSp], n: &Nguon, cots: &[Cot]) ->
 struct Vao {
     che_do: String,
     ba: BoBa,
-    lo: usize,
-    con_tro: Option<(String, Vec<String>)>,
     ghi_chu: Vec<String>,
 }
 
 fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, String> {
-    for k in ["tag", "ids"] {
-        if tv.get(k).is_some_and(|v| !v.is_null()) {
-            return Err(format!("`{k}` chưa được hỗ trợ ở bản này"));
-        }
-    }
     let mut ghi_chu = Vec::new();
     let ten = tv["che_do_xem"].as_str().unwrap_or(ALL);
     let (che_do, mut ba) = if ten == ALL {
@@ -157,31 +128,19 @@ fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, Strin
         (ALL.to_string(), BoBa::default())
     };
     ba.ghi_de(tv, cots)?;
-    let lo = match tv.get("lo").filter(|v| !v.is_null()) {
-        None => LO_MAC_DINH,
-        Some(v) => v
-            .as_u64()
-            .filter(|l| (1..=LO_TOI_DA as u64).contains(l))
-            .ok_or(format!("`lo` phải từ 1 đến {LO_TOI_DA}"))? as usize,
-    };
-    let con_tro = match tv.get("con_tro").filter(|v| !v.is_null()) {
-        None => None,
-        Some(v) => Some(giai_con_tro(v.as_str().ok_or("`con_tro` không hợp lệ")?)?),
-    };
     Ok(Vao {
         che_do,
         ba,
-        lo,
-        con_tro,
         ghi_chu,
     })
 }
 
+/// The definitions of the columns and the views, which come before any row (the rows are the
+/// query path of the next change: `docs/hop-dong-tab-don.md`, "Ra").
 pub(crate) fn tra_loi(
     gc: &GraphClient,
     rt: &Rt,
     nguon: &Nguon,
-    tk: &TaiKhoan,
     thu_muc: &Path,
     stdin: &Value,
 ) -> Result<Value, String> {
@@ -198,80 +157,6 @@ pub(crate) fn tra_loi(
     vao.ghi_chu.extend(loi_tep);
     let sp = rt.block_on(gc.doc_che_do_sp(nguon)).unwrap_or_default();
     let hien = cot_hien(&sp, nguon, cots);
-    let trang_thai = nguon.vai.get(&Vai::TrangThai).map(String::as_str);
-    let xml = viewxml(&vao.ba, &hien, cots, trang_thai, vao.lo)?;
-    let (href, truoc) = vao.con_tro.clone().unwrap_or_default();
-    let trang = rt
-        .block_on(gc.doc_trang_xem(nguon, &xml, &href))
-        .map_err(|e| e.msg())?;
-
-    let co_nhom = !vao.ba.nhom.is_empty();
-    let muc: Vec<Muc>;
-    let cuoi: Vec<String>;
-    if co_nhom {
-        (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, &truoc);
-    } else {
-        muc = (0..trang.dong.len())
-            .map(|chi_so| Muc::Don {
-                chi_so,
-                nhom: vec![],
-            })
-            .collect();
-        cuoi = vec![];
-    }
-
-    let dinh_dang = sp
-        .iter()
-        .find(|v| v.mac_dinh)
-        .or(sp.first())
-        .map_or("", |v| v.dinh_dang.as_str());
-    let bieu_thuc = lay_bieu_thuc(dinh_dang);
-    let bay_gio = bay_gio_may();
-    let loai_cot: HashMap<&str, &Cot> = cots.iter().map(|c| (c.ten.as_str(), c)).collect();
-    let dong: Vec<Value> = muc
-        .iter()
-        .map(|m| match m {
-            Muc::Nhom {
-                label,
-                count,
-                level,
-            } => {
-                json!({"group": {"label": label, "count": count, "level": level}})
-            }
-            Muc::Don { chi_so, nhom } => {
-                let r = &trang.dong[*chi_so];
-                let cells: Vec<Value> = hien
-                    .iter()
-                    .map(|c| {
-                        let chu = o_chu_sp(gia_tri(r, c));
-                        let loai = loai_cot.get(c.as_str()).map_or("", |x| ten_loai_sp(x));
-                        o_giau(loai, gia_tri(r, c), &chu, Some(&mo_ta), c)
-                    })
-                    .collect();
-                let mut x = json!({"id": o_chu_sp(&r["ID"]), "cells": cells});
-                if co_nhom {
-                    x["nhom"] = json!(nhom);
-                }
-                let mau = bieu_thuc.as_ref().and_then(|bt| {
-                    let tra = |n: &str| cot_cua_dong(r, n);
-                    let toi = Some(tk.email.as_str()).filter(|e| !e.is_empty());
-                    mau_dong(
-                        bt,
-                        &BoiCanh {
-                            bay_gio,
-                            toi,
-                            cot: &tra,
-                        },
-                    )
-                });
-                if let Some(m) = mau {
-                    x["color"] = json!(m);
-                }
-                x
-            }
-        })
-        .collect();
-
     let titles: Vec<String> = hien
         .iter()
         .map(|c| {
@@ -286,16 +171,7 @@ pub(crate) fn tra_loi(
                 .map_or(c.clone(), |x| x.nhan.clone())
         })
         .collect();
-    // Without a next page the page holds every order left, so it can count them itself.
-    let tong = trang.tong.or_else(|| {
-        (trang.tiep.is_none() && vao.con_tro.is_none()).then(|| {
-            let mut ids: Vec<&str> = trang.dong.iter().filter_map(|r| r["ID"].as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.len()
-        })
-    });
-    let mut ra = json!({
+    Ok(json!({
         "view": "bang_don",
         "nguon": nguon.ten,
         "che_do_xem": vao.che_do,
@@ -303,35 +179,13 @@ pub(crate) fn tra_loi(
         "ds_che_do_xem": ds_che_do(nguon, &so),
         "columns": titles,
         "cot_hien": hien,
-        "dong": dong,
-        "has_more": trang.tiep.is_some(),
-        "con_tro": trang.tiep.as_deref().map(|h| ma_hoa_con_tro(h, &cuoi)),
-        "tong": tong,
+        "cot": cots.iter().map(dinh_nghia).collect::<Vec<_>>(),
+        "dong": [],
+        "has_more": false,
+        "con_tro": null,
+        "tong": null,
         "ghi_chu": vao.ghi_chu,
-    });
-    if co_nhom {
-        ra["nhom"] = vao
-            .ba
-            .nhom
-            .iter()
-            .enumerate()
-            .map(|(i, c)| json!({"cot": c, "cap": i + 1}))
-            .collect();
-    }
-    if vao.con_tro.is_none() {
-        ra["cot"] = cots.iter().map(dinh_nghia).collect();
-    }
-    Ok(ra)
-}
-
-/// The SharePoint type name `o_giau` switches on, from the kind the plugin keeps.
-fn ten_loai_sp(c: &Cot) -> &'static str {
-    match c.kieu.as_str() {
-        "choice" => "Choice",
-        "multichoice" => "MultiChoice",
-        "person" => "User",
-        _ => "",
-    }
+    }))
 }
 
 /// `teams-plugin tab che-do-xem-luu [nguon]`: `thao_tac` is `ds`, `luu`, `doi_ten` or `xoa`.
