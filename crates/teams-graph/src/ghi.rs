@@ -73,6 +73,59 @@ pub fn tim_thanh_vien<'a>(ds: &'a [ThanhVien], ai: &str) -> Result<&'a ThanhVien
     }
 }
 
+/// Graph takes at most 20 requests in one `$batch`.
+pub const TOI_DA_LO: usize = 20;
+
+/// The `$batch` body that writes `body` (a JSON object of fields) to each order of `ids`; the
+/// request ids are the positions `"1"`, `"2"`, … so an answer finds its order.
+pub fn body_batch(n: &Nguon, ids: &[String], body: &str) -> String {
+    let fields: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let yc: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            json!({
+                "id": (i + 1).to_string(),
+                "method": "PATCH",
+                "url": format!("/sites/{}/lists/{}/items/{}/fields", n.site_id, n.list_id, urlencoding::encode(id)),
+                "headers": {"Content-Type": "application/json"},
+                "body": fields,
+            })
+        })
+        .collect();
+    json!({ "requests": yc }).to_string()
+}
+
+/// One outcome per request, in order: `Ok` or the reason Graph gave. A request the answer does
+/// not mention is a failure too.
+pub fn doc_batch(js: &str, so_yeu_cau: usize) -> Vec<Result<(), String>> {
+    let v: Value = serde_json::from_str(js).unwrap_or(Value::Null);
+    let mut ra: Vec<Result<(), String>> = (0..so_yeu_cau)
+        .map(|_| Err("Graph không trả kết quả cho đơn này".to_string()))
+        .collect();
+    for r in v["responses"].as_array().into_iter().flatten() {
+        let Some(i) = r["id"].as_str().and_then(|s| s.parse::<usize>().ok()) else {
+            continue;
+        };
+        let ma = r["status"].as_u64().unwrap_or(0);
+        if let Some(o) = ra.get_mut(i.wrapping_sub(1)) {
+            *o = if (200..300).contains(&ma) {
+                Ok(())
+            } else if ma == 429 || ma == 503 {
+                Err("Microsoft đang giới hạn tần suất, thử lại sau".into())
+            } else {
+                Err(format!(
+                    "Graph {ma}: {}",
+                    r["body"]["error"]["message"]
+                        .as_str()
+                        .unwrap_or("không ghi được")
+                ))
+            };
+        }
+    }
+    ra
+}
+
 impl GraphClient {
     /// Members of the source's channel. Needs `ChannelMember.Read.All`, which an admin grants.
     pub async fn thanh_vien_kenh(&self, n: &Nguon) -> Result<Vec<ThanhVien>, LoiTeams> {
@@ -133,6 +186,19 @@ impl GraphClient {
         self.gui(YeuCau::patch(&url, body).if_match(etag))
             .await
             .map(|_| ())
+    }
+
+    /// Writes the same fields to up to [`TOI_DA_LO`] orders in one `$batch`; only the fields in
+    /// `body` change. One outcome per id. A failure of the whole call is every order's.
+    pub async fn sua_lo(&self, n: &Nguon, ids: &[String], body: &str) -> Vec<Result<(), String>> {
+        let yc = body_batch(n, ids, body);
+        match self
+            .get_json(YeuCau::post("/$batch", &yc).scope(SCOPE_GHI))
+            .await
+        {
+            Ok(js) => doc_batch(&js, ids.len()),
+            Err(e) => ids.iter().map(|_| Err(e.msg())).collect(),
+        }
     }
 
     /// Adds one attachment to an order. `ten` must not clash with an existing attachment.
@@ -431,5 +497,39 @@ mod tests {
             Some("00000000-0000-0000-0000-00000000000a")
         );
         assert_eq!(guid_tu_etag("x"), None);
+    }
+
+    #[test]
+    fn a_batch_writes_the_same_fields_to_each_order_and_reads_each_answer() {
+        let n = Nguon {
+            ten: "N".into(),
+            nhom_id: "g".into(),
+            kenh_id: "k".into(),
+            site_id: "s1".into(),
+            list_id: "l1".into(),
+            list_url: "u".into(),
+            vai: Default::default(),
+        };
+        let b: Value =
+            serde_json::from_str(&body_batch(&n, &["7".into(), "9".into()], r#"{"TT":"X"}"#))
+                .unwrap();
+        let r = b["requests"].as_array().unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[1]["id"], "2");
+        assert_eq!(r[1]["method"], "PATCH");
+        assert_eq!(r[1]["url"], "/sites/s1/lists/l1/items/9/fields");
+        assert_eq!(r[0]["body"], json!({"TT": "X"}));
+        let ra = doc_batch(
+            r#"{"responses":[{"id":"2","status":403,"body":{"error":{"message":"Access denied"}}},{"id":"1","status":200,"body":{}}]}"#,
+            3,
+        );
+        assert_eq!(ra[0], Ok(()));
+        assert!(
+            ra[1].as_ref().unwrap_err().contains("403")
+                && ra[1].as_ref().unwrap_err().contains("Access denied")
+        );
+        assert!(ra[2].is_err(), "no answer is a failure");
+        assert!(doc_batch(r#"{"responses":[{"id":"1","status":429}]}"#, 1)[0].is_err());
+        assert!(doc_batch("không phải JSON", 1)[0].is_err());
     }
 }

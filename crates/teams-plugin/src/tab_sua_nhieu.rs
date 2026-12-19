@@ -1,0 +1,118 @@
+//! `teams-plugin tab sua-nhieu [nguon]`: one set of fields written to many orders (G14 v2 điều 14,
+//! G16 điều 18 mục 8, M15). Only the fields in `o` are written; a multi-choice column takes the
+//! whole new set; `null` clears. An order the account may not edit is skipped and reported.
+
+use crate::ghi::gia_tri;
+use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin, lay_inputs, o_chu};
+use crate::tab_xem::mo_client;
+use serde_json::{Value, json};
+use teams_graph::bieu_mau::{co_quyen_sua, quen_bieu_mau};
+use teams_graph::edit_order::{GiaTriSua, body_sua_don, kiem_tra};
+use teams_graph::ghi::TOI_DA_LO;
+use teams_graph::models::CotList;
+use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
+
+/// Same cap as `ids` of a query.
+const TOI_DA_ID: usize = 500;
+
+/// The orders written, for the local store of G15 to catch up. Nothing else to do here until
+/// that store has a call for it.
+fn sau_khi_ghi(n: &Nguon, _ids: &[String]) {
+    quen_bieu_mau(&n.list_id);
+}
+
+pub fn chay(args: &[&str]) -> Result<Value, String> {
+    let stdin = doc_stdin()?;
+    let inputs = lay_inputs(&stdin);
+    let ids = doc_ids(&stdin["ids"])?;
+    let o = stdin["o"]
+        .as_object()
+        .filter(|o| !o.is_empty())
+        .ok_or("`o` phải là đối tượng {cột: giá trị} có ít nhất một cột")?;
+    let thu_muc = thu_muc_du_lieu()?;
+    let so_nguon = SoNguon::doc(&thu_muc)?;
+    let so_tk = SoTaiKhoan::doc(&thu_muc)?;
+    let nguon = chon_nguon_tab(&so_nguon, o_chu(&inputs, "nguon"), args.first().copied())?;
+    let tk = chon_tai_khoan_tab(&so_tk, "", None)?;
+    let (gc, rt) = mo_client(tk)?;
+    let cots = rt
+        .block_on(gc.cot_cua_list(&nguon.site_id, &nguon.list_id))
+        .map_err(|e| e.msg())?;
+
+    // Everything is checked before the first write, so a bad value writes nothing.
+    let mut thanh_vien = None;
+    let mut doi: Vec<(&CotList, GiaTriSua)> = Vec::new();
+    for (ten, v) in o {
+        let c = cots
+            .iter()
+            .find(|c| &c.ten == ten)
+            .ok_or_else(|| format!("Cột `{ten}` không có trong danh sách"))?;
+        if !c.sua_duoc() {
+            return Err(format!("Cột `{}` không sửa được", c.tieu_de));
+        }
+        let moi = rt
+            .block_on(gia_tri(&gc, nguon, c, v, &mut thanh_vien))
+            .map_err(|e| e.msg())?;
+        if let Some(sai) = kiem_tra(c, &moi) {
+            return Err(sai);
+        }
+        doi.push((c, moi));
+    }
+    let body = body_sua_don(&doi.iter().map(|(c, v)| (*c, v)).collect::<Vec<_>>());
+
+    let mut loi: Vec<Value> = Vec::new();
+    let mut duoc: Vec<String> = Vec::new();
+    for id in &ids {
+        match rt.block_on(co_quyen_sua(&gc, nguon, id)) {
+            Ok(true) => duoc.push(id.clone()),
+            Ok(false) => loi.push(json!({"id": id, "ly_do": "Không có quyền sửa đơn này"})),
+            Err(e) => {
+                loi.push(json!({"id": id, "ly_do": format!("Không đọc được quyền: {}", e.msg())}))
+            }
+        }
+    }
+    let mut da_sua: Vec<String> = Vec::new();
+    for lo in duoc.chunks(TOI_DA_LO) {
+        let kq = rt.block_on(gc.sua_lo(nguon, lo, &body));
+        for (id, k) in lo.iter().zip(kq) {
+            match k {
+                Ok(()) => da_sua.push(id.clone()),
+                Err(ly_do) => loi.push(json!({"id": id, "ly_do": ly_do})),
+            }
+        }
+    }
+    if !da_sua.is_empty() {
+        sau_khi_ghi(nguon, &da_sua);
+    }
+    Ok(json!({
+        "view": "sua_nhieu",
+        "nguon": nguon.ten,
+        "tai_khoan": tk.nhan,
+        "da_sua": da_sua,
+        "loi": loi,
+    }))
+}
+
+/// The ids, as text, without repeats; 1 to 500.
+fn doc_ids(v: &Value) -> Result<Vec<String>, String> {
+    let loi = || format!("`ids` phải là danh sách từ 1 đến {TOI_DA_ID} mã đơn");
+    let mut ds: Vec<String> = Vec::new();
+    for x in v.as_array().ok_or_else(loi)? {
+        let id = match x {
+            Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(loi()),
+        };
+        if !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("Mã đơn `{id}` không hợp lệ"));
+        }
+        if !ds.contains(&id) {
+            ds.push(id);
+        }
+    }
+    if ds.is_empty() || ds.len() > TOI_DA_ID {
+        return Err(loi());
+    }
+    Ok(ds)
+}
