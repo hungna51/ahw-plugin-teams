@@ -46,6 +46,28 @@ impl DaLuu {
     }
 }
 
+/// Writes a temporary file of its own, flushes it and renames it, so a failed write (or two
+/// processes at once) leaves the old file whole.
+pub fn ghi_nguyen_tu(thu_muc: &Path, tep: &str, noi_dung: &str) -> Result<(), String> {
+    use std::io::Write;
+    let loi = |e: std::io::Error| format!("{tep}: {e}");
+    std::fs::create_dir_all(thu_muc).map_err(loi)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tam = thu_muc.join(format!("{tep}.{}.{nanos}.tmp", std::process::id()));
+    let viet = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tam)?;
+        f.write_all(noi_dung.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tam, thu_muc.join(tep))
+    };
+    viet().map_err(|e| {
+        let _ = std::fs::remove_file(&tam);
+        loi(e)
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoLuu {
@@ -62,27 +84,10 @@ impl SoLuu {
         }
     }
 
-    /// Writes a temporary file of its own, flushes it and renames it, so a failed write (or
-    /// two processes at once) leaves the old file whole.
+    /// Atomic write, see [`ghi_nguyen_tu`].
     pub fn ghi(&self, thu_muc: &Path) -> Result<(), String> {
-        use std::io::Write;
-        let loi = |e: std::io::Error| format!("{TEP}: {e}");
-        std::fs::create_dir_all(thu_muc).map_err(loi)?;
         let s = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let tam = thu_muc.join(format!("{TEP}.{}.{nanos}.tmp", std::process::id()));
-        let viet = || -> std::io::Result<()> {
-            let mut f = std::fs::File::create(&tam)?;
-            f.write_all(s.as_bytes())?;
-            f.sync_all()?;
-            std::fs::rename(&tam, thu_muc.join(TEP))
-        };
-        viet().map_err(|e| {
-            let _ = std::fs::remove_file(&tam);
-            loi(e)
-        })
+        ghi_nguyen_tu(thu_muc, TEP, &s)
     }
 
     pub fn cua(&self, list_id: &str) -> &[DaLuu] {
