@@ -54,7 +54,8 @@ Cột sai tên, giá trị sai dạng, quá giới hạn (50 giá trị mỗi c�
 Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `RenderListDataAsStream`), nên số đếm đúng cả khi chưa tải hết.
 
 - Không sắp xếp thì đơn **mới nhất trước theo ngày tạo** (`Created` giảm dần).
-- Cột nhiều giá trị (`nhieu: true`): nhóm theo cột đó thì plugin **giữ nguyên kết quả `GroupBy` của SharePoint**, một đơn nằm ở cả các nhóm của nó, đơn không có giá trị vào "(Trống)". Plugin không tự tách giá trị.
+- Cột nhiều giá trị (`nhieu: true`, kiểu `choice`/`multichoice`) làm nhóm **cấp 1**: SharePoint cắt nhóm của cột này thành nhiều đoạn và chỉ trả mỗi đơn một lần, nên plugin **không dùng `GroupBy`** mà chạy **một truy vấn cho mỗi giá trị** trong `lua_chon` (cộng một truy vấn ô trống, nhóm "(Trống)" xếp cuối). Một đơn nằm ở nhóm của **từng** giá trị của nó; số đếm mỗi nhóm là `ID.COUNT` của truy vấn đó; nhóm không có đơn không hiện. Nhóm cấp 2 (cột thường) chạy bằng `GroupBy` bình thường bên trong mỗi truy vấn. `con_tro` ghi thêm số thứ tự nhóm và vị trí trong nhóm. Cột nhiều giá trị làm nhóm cấp 2, hoặc cột người/chữ nhiều giá trị (không có danh sách giá trị) làm nhóm: lỗi tiếng Việt, không gửi truy vấn.
+- `<Today/>` của CAML tính theo múi giờ của site (UTC+7 trên tenant thật); đã kiểm thật chỉ đọc, đúng.
 
 ## Ra
 
@@ -89,12 +90,12 @@ Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `Ren
 | `ds_che_do_xem` | Các chế độ xem: `ALL`, `Tiến độ` (`co_san: true`), rồi các chế độ xem đã lưu (`co_san: false`). `ba` là bộ ba của nó. |
 | `cot` | **Mới.** Định nghĩa **mọi cột** (không ẩn) của danh sách, đọc từ SharePoint, **chỉ có ở trang đầu** (không có `con_tro` trong stdin). Xem dưới. |
 | `cot_hien` | **Mới.** Tên trong của các cột hiện trong bảng, theo thứ tự: cột của chế độ xem mặc định của SharePoint; không đọc được thì cột có vai và `Title`. `columns` là tên hiển thị của chúng, cùng thứ tự. |
-| `dong` | Các dòng của **một trang**, theo thứ tự hiện. Dòng đơn: `id`, `cells` (như cũ: chữ, `{pills}`, `{people}`), `color` (như cũ, nếu có). Dòng nhóm `{group: {label, count, level}}` (như cũ) **chỉ có khi đang nhóm**. `count` là cỡ nhóm do SharePoint đếm (cả phần chưa tải). |
+| `dong` | Các dòng của **một trang**, theo thứ tự hiện. Dòng đơn: `id`, `cells` (như cũ: chữ, `{pills}`, `{people}`), `color` (như cũ, nếu có). Dòng nhóm `{group: {label, count, level}}` (như cũ) **chỉ có khi đang nhóm**. `count` là cỡ nhóm do SharePoint đếm (cả phần chưa tải), đọc từ `<cột>.COUNT.group` (cấp 1), `<cột>.COUNT.group2` (cấp 2) có trên mọi dòng. Một dòng mở nhóm mới khi nhãn ô khác dòng trước ở cấp đó hoặc cấp cao hơn (hoặc có `.groupdisp`). |
 | `dong[].nhom` | **Mới**, chỉ khi đang nhóm: nhãn các nhóm của dòng, cấp 1 rồi cấp 2. **Khóa dòng = (`nhom`, `id`)**: cùng một `id` có thể xuất hiện ở hai nhóm. |
 | `nhom` | **Mới**, **chỉ khi đang nhóm**: `[{cot, cap}]`. |
 | `has_more` | Còn trang sau. |
 | `con_tro` | Gửi lại ở lần sau để lấy trang kế; `null` khi hết. Nhóm đang dở ở cuối trang sẽ được nối tiếp ở trang sau mà **không** có dòng nhóm lặp: AHW nối dòng vào nhóm cuối. |
-| `tong` | Tổng số đơn khớp theo SharePoint (số tập hợp `ID`), hoặc `null` khi chưa biết (còn trang sau mà SharePoint không báo). Cột nhiều giá trị thì tổng không bằng tổng số đếm các nhóm. |
+| `tong` | Tổng số đơn khớp theo SharePoint (số tập hợp `ID`, đọc từ `Row[0]["ID.COUNT"]` vì `nometadata` không trả `LastRow` dạng mảng), hoặc `null` khi chưa biết (còn trang sau mà SharePoint không báo). Cột nhiều giá trị thì tổng không bằng tổng số đếm các nhóm. |
 | `ghi_chu` | Danh sách chữ tiếng Việt để hiện cho người dùng (chế độ xem không còn, tệp lưu hỏng…). |
 
 ### `cot[]`
@@ -131,3 +132,8 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 - Chưa nhận `tag`, `ids` (B5, B6).
 - Màu dòng lấy từ định dạng của chế độ xem mặc định của SharePoint; cột nào định dạng cần mà không nằm trong `cot_hien` thì không có giá trị khi tính màu.
 - Sắp xếp theo cột chưa lập chỉ mục trên danh sách quá 5000 đơn có thể bị SharePoint từ chối; thông báo của Microsoft được chuyển nguyên văn.
+
+## Nguồn và gợi ý giá trị cho Filters
+
+- `bang_don` có thêm **`nguon_ds`**: `[{ten, ten_hien}]` các nguồn đã cấu hình (ví dụ Đơn hàng, Báo giá) để app vẽ thẻ nguồn. `ten_hien` hiện bằng `ten` (nguồn chưa có tên hiển thị riêng).
+- `truy_van.gia_tri_cot: "<cột>"` (khóa mới) trả **không phải bảng** mà `{"view": "gia_tri_cot", "nguon", "cot", "gia_tri": [{"gia_tri", "so_don"}], "du": bool}`: các giá trị khác nhau của cột trên **toàn danh sách** (không áp bộ lọc), đếm bằng một truy vấn `GroupBy` thu gọn (`Collapse="TRUE"`), tối đa **200** giá trị. `gia_tri: ""` là ô trống (dùng thẳng trong `loc`). `du: false` khi còn giá trị chưa liệt kê (quá 200). Cột nhiều giá trị: SharePoint cắt nhóm, plugin cộng các đoạn trùng nhãn nên `so_don` chỉ là gần đúng. Cột nhiều dòng: lỗi. Các khóa khác của `truy_van` bị bỏ qua.

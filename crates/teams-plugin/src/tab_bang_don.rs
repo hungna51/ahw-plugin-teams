@@ -17,8 +17,9 @@ use teams_graph::graph_client::GraphClient;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
 use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
 use teams_graph::truy_van::{
-    BoBa, CtxXml, LO_MAC_DINH, LO_TOI_DA, Muc, TRANG_THAI_XONG, dau_van_tay, kiem_con_tro, viewxml,
-    xep_muc,
+    BoBa, CtxXml, LO_MAC_DINH, LO_TOI_DA, Muc, TRANG_THAI_XONG, Trang, dau_van_tay,
+    doc_gia_tri_cot, gia_tri_lua_chon, kiem_con_tro, nhieu_gt, viewxml, viewxml_gia_tri_cot,
+    viewxml_nhom, xep_muc, xep_trang_nhieu,
 };
 
 type Rt = tokio::runtime::Runtime;
@@ -88,11 +89,12 @@ fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
 
 /// The cursor: where SharePoint goes on, the groups the page ended in, and the fingerprint of
 /// the query it belongs to.
-fn ma_hoa_con_tro(href: &str, nhom: &[String], dau: &str) -> String {
-    json!({"h": href, "g": nhom, "x": dau}).to_string()
+fn ma_hoa_con_tro(gi: usize, href: &str, nhom: &[String], dau: &str) -> String {
+    json!({"i": gi, "h": href, "g": nhom, "x": dau}).to_string()
 }
 
-type ConTro = (String, Vec<String>, String);
+/// Group index (multi-value grouping, else 0), `NextHref`, labels, fingerprint.
+type ConTro = (usize, String, Vec<String>, String);
 
 fn giai_con_tro(s: &str) -> Result<ConTro, String> {
     let loi = || "`con_tro` không hợp lệ".to_string();
@@ -106,7 +108,8 @@ fn giai_con_tro(s: &str) -> Result<ConTro, String> {
         .map(|x| x.as_str().map(str::to_string).ok_or_else(loi))
         .collect::<Result<_, _>>()?;
     let x = v["x"].as_str().ok_or_else(loi)?;
-    Ok((h.to_string(), g, x.to_string()))
+    let i = v["i"].as_u64().unwrap_or(0) as usize;
+    Ok((i, h.to_string(), g, x.to_string()))
 }
 
 /// The statuses that mean done: the plugin setting `trang_thai_xong` (names split at `,` or
@@ -207,6 +210,7 @@ pub(crate) fn tra_loi(
     rt: &Rt,
     nguon: &Nguon,
     tk: &TaiKhoan,
+    so_nguon: &SoNguon,
     thu_muc: &Path,
     stdin: &Value,
 ) -> Result<Value, String> {
@@ -219,6 +223,20 @@ pub(crate) fn tra_loi(
         loi_tep = Some(e);
         SoLuu::default()
     });
+    if let Some(cot) = stdin["truy_van"]["gia_tri_cot"].as_str() {
+        let xml = viewxml_gia_tri_cot(cot, cots)?;
+        let t = rt
+            .block_on(gc.doc_trang_xem(nguon, &xml, ""))
+            .map_err(|e| e.msg())?;
+        let gt = doc_gia_tri_cot(&t.dong, cot);
+        return Ok(json!({
+            "view": "gia_tri_cot",
+            "nguon": nguon.ten,
+            "cot": cot,
+            "gia_tri": gt.iter().map(|(g, n)| json!({"gia_tri": g, "so_don": n})).collect::<Vec<_>>(),
+            "du": t.tiep.is_none() && gt.len() < teams_graph::truy_van::TOI_DA_GIA_TRI_COT,
+        }));
+    }
     let mut vao = doc_vao(&stdin["truy_van"], nguon, cots, &so)?;
     vao.ghi_chu.extend(loi_tep);
     let sp = rt.block_on(gc.doc_che_do_sp(nguon)).unwrap_or_default();
@@ -230,27 +248,67 @@ pub(crate) fn tra_loi(
     };
     let xml = viewxml(&vao.ba, &hien, cots, &ctx, vao.lo)?;
     let dau = dau_van_tay(&xml);
-    let (href, truoc, x) = vao.con_tro.clone().unwrap_or_default();
+    let (gi, href, truoc, x) = vao.con_tro.clone().unwrap_or_default();
     if vao.con_tro.is_some() && x != dau {
         return Err("`con_tro` không hợp lệ".into());
     }
-    let trang = rt
-        .block_on(gc.doc_trang_xem(nguon, &xml, &href))
-        .map_err(|e| e.msg())?;
-
+    let lay = |xml: &str, h: &str| -> Result<Trang, String> {
+        rt.block_on(gc.doc_trang_xem(nguon, xml, h))
+            .map_err(|e| e.msg())
+    };
     let co_nhom = !vao.ba.nhom.is_empty();
+    let cot_nhieu = vao
+        .ba
+        .nhom
+        .first()
+        .and_then(|c| cots.iter().find(|x| &x.ten == c))
+        .filter(|c| nhieu_gt(c));
+    let goc: Vec<Value>;
     let muc: Vec<Muc>;
-    let cuoi: Vec<String>;
-    if co_nhom {
-        (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, &truoc);
+    let tiep: Option<(usize, String, Vec<String>)>;
+    let tong: Option<usize>;
+    if let Some(c) = cot_nhieu {
+        // One query per value; the total is the orders that match, each counted once.
+        let mut gt = gia_tri_lua_chon(c);
+        gt.push(String::new());
+        (goc, muc, tiep) = xep_trang_nhieu(
+            &gt,
+            &vao.ba.nhom[1..],
+            vao.lo,
+            (gi, href, truoc),
+            |g, h, lo| lay(&viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g])?, h),
+        )?;
+        let khong = BoBa {
+            nhom: vec![],
+            ..vao.ba.clone()
+        };
+        tong = lay(&viewxml(&khong, &hien, cots, &ctx, 1)?, "")?.tong;
     } else {
-        muc = (0..trang.dong.len())
-            .map(|chi_so| Muc::Don {
-                chi_so,
-                nhom: vec![],
+        let trang = lay(&xml, &href)?;
+        let cuoi: Vec<String>;
+        if co_nhom {
+            (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, &truoc);
+        } else {
+            muc = (0..trang.dong.len())
+                .map(|chi_so| Muc::Don {
+                    chi_so,
+                    nhom: vec![],
+                })
+                .collect();
+            cuoi = vec![];
+        }
+        // Without a next page the page holds every order left, so it can count them itself.
+        tong = trang.tong.or_else(|| {
+            (trang.tiep.is_none() && vao.con_tro.is_none()).then(|| {
+                let mut ids: Vec<&str> =
+                    trang.dong.iter().filter_map(|r| r["ID"].as_str()).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids.len()
             })
-            .collect();
-        cuoi = vec![];
+        });
+        tiep = trang.tiep.map(|h| (0, h, cuoi));
+        goc = trang.dong;
     }
 
     let dinh_dang = sp
@@ -272,7 +330,7 @@ pub(crate) fn tra_loi(
                 json!({"group": {"label": label, "count": count, "level": level}})
             }
             Muc::Don { chi_so, nhom } => {
-                let r = &trang.dong[*chi_so];
+                let r = &goc[*chi_so];
                 let cells: Vec<Value> = hien
                     .iter()
                     .map(|c| {
@@ -319,17 +377,9 @@ pub(crate) fn tra_loi(
                 .map_or(c.clone(), |x| x.nhan.clone())
         })
         .collect();
-    // Without a next page the page holds every order left, so it can count them itself.
-    let tong = trang.tong.or_else(|| {
-        (trang.tiep.is_none() && vao.con_tro.is_none()).then(|| {
-            let mut ids: Vec<&str> = trang.dong.iter().filter_map(|r| r["ID"].as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.len()
-        })
-    });
     let mut ra = json!({
         "view": "bang_don",
+        "nguon_ds": so_nguon.nguon.iter().map(|n| json!({"ten": n.ten, "ten_hien": n.ten})).collect::<Vec<_>>(),
         "nguon": nguon.ten,
         "che_do_xem": vao.che_do,
         "ap_dung": vao.ba.json(),
@@ -337,8 +387,8 @@ pub(crate) fn tra_loi(
         "columns": titles,
         "cot_hien": hien,
         "dong": dong,
-        "has_more": trang.tiep.is_some(),
-        "con_tro": trang.tiep.as_deref().map(|h| ma_hoa_con_tro(h, &cuoi, &dau)),
+        "has_more": tiep.is_some(),
+        "con_tro": tiep.as_ref().map(|(i, h, g)| ma_hoa_con_tro(*i, h, g, &dau)),
         "tong": tong,
         "ghi_chu": vao.ghi_chu,
     });
