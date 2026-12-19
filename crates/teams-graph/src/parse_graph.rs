@@ -838,6 +838,48 @@ pub fn doc_loi_graph(text: &str, reason: &str) -> String {
     kq
 }
 
+/// The people of one person column of an item, one entry each (no joining, so a name with a
+/// comma stays whole). `tra_ten` turns a user-list id into a display name.
+pub fn ten_nguoi_cot(
+    f: &serde_json::Map<String, Value>,
+    ten: &str,
+    tra_ten: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    let ten_cua = |x: &Value| match x {
+        Value::Object(o) => o
+            .get("LookupValue")
+            .or_else(|| o.get("Email"))
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| {
+                o.get("LookupId")
+                    .and_then(value_id_str)
+                    .map(|i| tra_ten(&i))
+            }),
+        Value::String(s) => Some(s.clone()),
+        _ => value_id_str(x).map(|i| tra_ten(&i)),
+    };
+    let (goc, la_id) = match f.get(ten).filter(|v| !v.is_null()) {
+        Some(v) => (Some(v), false),
+        None => (f.get(&format!("{ten}LookupId")), true),
+    };
+    let ds: Vec<&Value> = match goc {
+        Some(Value::Array(a)) => a.iter().collect(),
+        Some(v) => vec![v],
+        None => Vec::new(),
+    };
+    ds.into_iter()
+        .filter_map(|x| {
+            if la_id {
+                value_id_str(x).map(|i| tra_ten(&i))
+            } else {
+                ten_cua(x)
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

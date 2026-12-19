@@ -26,6 +26,8 @@ pub const CHU_Y_TOI_DA: usize = 500;
 pub const TEN_TEP: &str = "kho.sqlite";
 /// Separates several names inside one field.
 const NGAN_TEN: char = '\n';
+/// Key suffix of the shadow generation a full resync builds (spec G15 điều 6, 410).
+const HAU_TO_BONG: &str = "#";
 /// Roles whose column assignment decides the store; changing one rebuilds it.
 const VAI_KHO: [Vai; 3] = [Vai::NguoiLam, Vai::NguoiCheck, Vai::ChuY];
 
@@ -311,6 +313,10 @@ impl Kho {
         if !dung(&cu) || cu.as_ref().is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let cu = doc_meta(&tx, &khoa)?;
+            // A shadow built under the old roles or fold would swap in stale rows.
+            let bong = format!("{khoa}{HAU_TO_BONG}");
+            tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&bong])?;
+            tx.execute("DELETE FROM kho_meta WHERE khoa = ?1", [&bong])?;
             if dung(&cu) {
                 if cu.is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
                     tinh_lai_tim(&tx, &khoa)?;
@@ -401,6 +407,122 @@ impl Kho {
         })
     }
 
+    pub fn khoa(&self) -> &str {
+        &self.khoa
+    }
+
+    /// `(delta or next-page link, trang_thai)` of any key, `None` if the key has no meta row.
+    pub fn meta_khoa(&mut self, khoa: &str) -> Result<Option<(Option<String>, String)>, String> {
+        self.thu_lai(|k| {
+            Ok(k.conn
+                .query_row(
+                    "SELECT delta, trang_thai FROM kho_meta WHERE khoa = ?1",
+                    [khoa],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+
+    /// Link and state of this key's shadow, only if it was built under the same roles and
+    /// versions as the live store; any other shadow is stale and counts as absent.
+    pub fn meta_bong(&mut self) -> Result<Option<(Option<String>, String)>, String> {
+        self.thu_lai(|k| {
+            let bong = format!("{}{HAU_TO_BONG}", k.khoa);
+            Ok(k.conn
+                .query_row(
+                    "SELECT b.delta, b.trang_thai FROM kho_meta b JOIN kho_meta a ON a.khoa = ?1 \
+                     WHERE b.khoa = ?2 AND b.vai = a.vai AND b.phien_ban = a.phien_ban \
+                     AND b.phien_ban_bo_dau = a.phien_ban_bo_dau",
+                    [&k.khoa, &bong],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+
+    /// Starts (or restarts) the shadow generation of this key: an empty `dang_lap` copy that a
+    /// full resync fills while the live rows stay searchable. Returns the shadow key.
+    pub fn mo_bong(&mut self) -> Result<String, String> {
+        self.thu_lai(|k| {
+            let bong = format!("{}{HAU_TO_BONG}", k.khoa);
+            let tx = k.conn.transaction()?;
+            tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&bong])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO kho_meta SELECT ?1, nguon, tai_khoan, NULL, NULL, vai, phien_ban, \
+                 phien_ban_bo_dau, 'dang_lap' FROM kho_meta WHERE khoa = ?2",
+                params![bong, k.khoa],
+            )?;
+            tx.commit()?;
+            Ok(bong)
+        })
+    }
+
+    /// Drops this key's rows and link so the full read starts again (state `dang_lap`).
+    pub fn lam_lai(&mut self) -> Result<(), String> {
+        self.thu_lai(|k| {
+            let tx = k.conn.transaction()?;
+            tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&k.khoa])?;
+            tx.execute(
+                "UPDATE kho_meta SET delta = NULL, cap_nhat = NULL, trang_thai = 'dang_lap' WHERE khoa = ?1",
+                [&k.khoa],
+            )?;
+            Ok(tx.commit()?)
+        })
+    }
+
+    /// One sync batch in one transaction: upsert `lo`, delete `xoa` (ids), save the link.
+    /// `xong = Some(time)` ends the round: the key becomes `san_sang`; if `khoa` is the shadow
+    /// key, its rows replace the live ones in the same transaction.
+    pub fn luu_lo(
+        &mut self,
+        khoa: &str,
+        lo: &[BanGhi],
+        xoa: &[i64],
+        delta: Option<&str>,
+        xong: Option<&str>,
+    ) -> Result<(), String> {
+        self.thu_lai(|k| {
+            let tx = k.conn.transaction()?;
+            {
+                let mut them = tx.prepare_cached(
+                    "INSERT OR REPLACE INTO kho_don VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )?;
+                for b in lo {
+                    them.execute(params![
+                        khoa,
+                        b.id,
+                        b.ma,
+                        b.nguoi_lam,
+                        b.nguoi_check,
+                        b.chu_y,
+                        b.tim,
+                        b.sua
+                    ])?;
+                }
+                let mut bo = tx.prepare_cached("DELETE FROM kho_don WHERE khoa = ?1 AND id = ?2")?;
+                for id in xoa {
+                    bo.execute(params![khoa, id])?;
+                }
+            }
+            let muc = if xong.is_some() { &k.khoa } else { khoa };
+            if xong.is_some() && khoa != k.khoa {
+                tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&k.khoa])?;
+                tx.execute(
+                    "UPDATE kho_don SET khoa = ?1 WHERE khoa = ?2",
+                    params![k.khoa, khoa],
+                )?;
+                tx.execute("DELETE FROM kho_meta WHERE khoa = ?1", [khoa])?;
+            }
+            tx.execute(
+                "UPDATE kho_meta SET delta = ?2, cap_nhat = COALESCE(?3, cap_nhat), \
+                 trang_thai = CASE WHEN ?3 IS NULL THEN trang_thai ELSE 'san_sang' END WHERE khoa = ?1",
+                params![muc, delta, xong],
+            )?;
+            Ok(tx.commit()?)
+        })
+    }
+
     pub fn trang_thai(&mut self) -> Result<TrangThai, String> {
         self.thu_lai(|k| {
             let so_don = k.conn.query_row(
@@ -424,7 +546,7 @@ impl Kho {
 
     /// Deletes this store's rows and its meta; returns how many orders went.
     pub fn xoa(self) -> Result<i64, String> {
-        xoa_cac(&self.conn, "khoa = ?1", &self.khoa)
+        xoa_cac(&self.conn, "khoa = ?1 OR khoa = ?1 || '#'", &self.khoa)
     }
 }
 

@@ -195,6 +195,15 @@ impl FakeServer {
                             .to_string(),
                     ),
                 };
+                // A route header `X-Delay-Ms: n` makes the fake server slow (and is not sent).
+                let (headers, wait) = match headers.split_once("X-Delay-Ms: ") {
+                    Some((a, b)) => {
+                        let (n, rest) = b.split_once("\r\n").unwrap_or((b, ""));
+                        (format!("{a}{rest}"), n.parse().unwrap_or(0))
+                    }
+                    None => (headers, 0),
+                };
+                std::thread::sleep(std::time::Duration::from_millis(wait));
                 let _ = write!(
                     s,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
