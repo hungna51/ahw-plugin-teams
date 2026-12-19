@@ -1,10 +1,17 @@
-//! The query of the Orders tab (G14 v2, `docs/hop-dong-tab-don.md`): the group, sort and filter
-//! a view keeps, read and checked against the columns of the list.
+//! The query of the Orders tab (G14 v2, `docs/hop-dong-tab-don.md`): grouping, sorting and
+//! filtering run in SharePoint as CAML, so counts are right and paging works.
 
 use crate::bieu_mau::Cot;
+use crate::che_do_xem::esc;
+use crate::graph_client::{GraphClient, YeuCau};
+use crate::models::LoiTeams;
+use crate::nguon::Nguon;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+const NOMETADATA: &str = "application/json;odata=nometadata";
+pub const LO_MAC_DINH: usize = 100;
+pub const LO_TOI_DA: usize = 500;
 pub const TOI_DA_NHOM: usize = 2;
 /// Values ticked in one column, which become one chain of `Or`.
 pub const TOI_DA_GIA_TRI: usize = 50;
@@ -13,6 +20,13 @@ pub const TOI_DA_GIA_TRI_TONG: usize = 100;
 pub const TOI_DA_TEN_XEM: usize = 80;
 /// The tick of "me" in a person column.
 pub const TOI_CHINH_MINH: &str = "@Me";
+/// Statuses that mean an order is done, so it is never overdue (G14 item 11); the plugin
+/// setting `trang_thai_xong` replaces them.
+pub const TRANG_THAI_XONG: [&str; 2] = ["Đã hoàn thành", "Đã nhập giá"];
+
+fn loi(s: impl Into<String>) -> LoiTeams {
+    LoiTeams::ThongThuong(s.into())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TuongDoi {
@@ -191,6 +205,310 @@ impl BoBa {
     }
 }
 
+fn kieu_caml(c: &Cot) -> &'static str {
+    match c.kieu.as_str() {
+        "number" | "integer" | "counter" => "Number",
+        "date" | "datetime" => "DateTime",
+        "boolean" => "Boolean",
+        "person" => "User",
+        "multichoice" => "MultiChoice",
+        "choice" => "Choice",
+        _ => "Text",
+    }
+}
+
+fn gom(ds: Vec<String>, op: &str) -> String {
+    let mut it = ds.into_iter();
+    let dau = it.next().unwrap_or_default();
+    it.fold(dau, |a, c| format!("<{op}>{a}{c}</{op}>"))
+}
+
+fn hom_nay(them: &str) -> String {
+    format!("<Value Type=\"DateTime\" IncludeTimeValue=\"FALSE\"><Today{them}/></Value>")
+}
+
+/// One value of one column as a CAML condition.
+fn dieu_kien(c: &Cot, v: &str) -> String {
+    let fr = format!("<FieldRef Name=\"{}\"/>", esc(&c.ten));
+    if v.is_empty() {
+        return format!("<IsNull>{fr}</IsNull>");
+    }
+    if c.kieu == "person" && v == TOI_CHINH_MINH {
+        let op = if c.nhieu { "Includes" } else { "Eq" };
+        return format!(
+            "<{op}><FieldRef Name=\"{}\" LookupId=\"TRUE\"/><Value Type=\"Integer\"><UserID/></Value></{op}>",
+            esc(&c.ten)
+        );
+    }
+    let kieu = kieu_caml(c);
+    let gia_tri = if kieu == "Boolean" {
+        if matches!(v, "Có" | "1" | "true") {
+            "1"
+        } else {
+            "0"
+        }
+        .to_string()
+    } else {
+        esc(v)
+    };
+    let (op, kieu) = if c.nhieu && matches!(c.kieu.as_str(), "person" | "text") {
+        ("Includes", kieu)
+    } else {
+        ("Eq", kieu)
+    };
+    let them = if kieu == "DateTime" {
+        " IncludeTimeValue=\"FALSE\""
+    } else {
+        ""
+    };
+    format!("<{op}>{fr}<Value Type=\"{kieu}\"{them}>{gia_tri}</Value></{op}>")
+}
+
+/// What the query needs from the source besides the view: the status column (an error naming
+/// the missing role when the source has none) and the statuses that mean done.
+pub struct CtxXml<'a> {
+    pub trang_thai: Result<&'a str, String>,
+    pub xong: &'a [String],
+}
+
+/// A relative date item; "overdue" leaves out the done statuses.
+fn tuong_doi(c: &Cot, t: TuongDoi, cots: &[Cot], ctx: &CtxXml) -> Result<String, String> {
+    let fr = format!("<FieldRef Name=\"{}\"/>", esc(&c.ten));
+    Ok(match t {
+        TuongDoi::HomNay => format!("<Eq>{fr}{}</Eq>", hom_nay("")),
+        TuongDoi::BayNgay => format!(
+            "<And><Geq>{fr}{}</Geq><Leq>{fr}{}</Leq></And>",
+            hom_nay(""),
+            hom_nay(" OffsetDays=\"7\"")
+        ),
+        TuongDoi::QuaHan => {
+            let truoc = format!("<Lt>{fr}{}</Lt>", hom_nay(""));
+            let tt = ctx
+                .trang_thai
+                .clone()
+                .map_err(|e| format!("Quá hạn: {e}"))?;
+            if ctx.xong.is_empty() {
+                return Ok(truoc);
+            }
+            let kieu = kieu_caml(tim(cots, tt, "Quá hạn")?);
+            let f = format!("<FieldRef Name=\"{}\"/>", esc(tt));
+            // `Neq` alone drops the empty cells, so an empty status stays in explicitly.
+            let khong_xong = ctx.xong.iter().map(|x| {
+                format!(
+                    "<Or><IsNull>{f}</IsNull><Neq>{f}<Value Type=\"{kieu}\">{}</Value></Neq></Or>",
+                    esc(x)
+                )
+            });
+            format!("<And>{truoc}{}</And>", gom(khong_xong.collect(), "And"))
+        }
+    })
+}
+
+/// The `ViewXml` SharePoint runs. `cot_hien` are the columns of the table. Rows come newest first (by creation) unless a sort is asked.
+pub fn viewxml(
+    ba: &BoBa,
+    cot_hien: &[String],
+    cots: &[Cot],
+    ctx: &CtxXml,
+    lo: usize,
+) -> Result<String, String> {
+    let mut x = String::from("<View><ViewFields>");
+    for c in cot_hien {
+        x += &format!("<FieldRef Name=\"{}\"/>", esc(c));
+    }
+    x += "</ViewFields><Query>";
+    let theo_cot: Vec<String> = ba
+        .loc
+        .iter()
+        .map(|(ten, l)| {
+            let c = tim(cots, ten, "Lọc")?;
+            Ok(match l {
+                LocCot::TuongDoi(t) => tuong_doi(c, *t, cots, ctx)?,
+                LocCot::GiaTri(vs) => gom(vs.iter().map(|v| dieu_kien(c, v)).collect(), "Or"),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    if !theo_cot.is_empty() {
+        x += &format!("<Where>{}</Where>", gom(theo_cot, "And"));
+    }
+    if !ba.nhom.is_empty() {
+        x += "<GroupBy Collapse=\"FALSE\">";
+        for g in &ba.nhom {
+            x += &format!("<FieldRef Name=\"{}\"/>", esc(g));
+        }
+        x += "</GroupBy>";
+    }
+    // Group columns lead the order; a sort on a group column sets that group's direction.
+    let giam_cua = |c: &str| ba.sap_xep.as_ref().is_some_and(|(s, g)| s == c && *g);
+    let mut sap: Vec<(&str, bool)> = ba.nhom.iter().map(|g| (g.as_str(), giam_cua(g))).collect();
+    if let Some((c, g)) = &ba.sap_xep
+        && !ba.nhom.contains(c)
+    {
+        sap.push((c, *g));
+    }
+    if !sap.iter().any(|(c, _)| *c == "Created") {
+        sap.push(("Created", true));
+    }
+    x += "<OrderBy>";
+    for (c, giam) in sap {
+        let asc = if giam { "FALSE" } else { "TRUE" };
+        x += &format!("<FieldRef Name=\"{}\" Ascending=\"{asc}\"/>", esc(c));
+    }
+    x += "</OrderBy></Query>";
+    x += "<Aggregations Value=\"On\"><FieldRef Name=\"ID\" Type=\"COUNT\"/></Aggregations>";
+    Ok(x + &format!("<RowLimit Paged=\"TRUE\">{lo}</RowLimit></View>"))
+}
+
+/// A short hash of the query without its page size: the cursor carries it, so a cursor of one
+/// query is not taken for another's.
+pub fn dau_van_tay(xml: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let bo = xml.find("<RowLimit").map_or(xml, |i| &xml[..i]);
+    let mut h = DefaultHasher::new();
+    bo.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// A page of rows: what came, where the next page is, and how many orders match in all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trang {
+    pub dong: Vec<Value>,
+    /// The `NextHref` SharePoint gave.
+    pub tiep: Option<String>,
+    pub tong: Option<usize>,
+}
+
+/// The total SharePoint counts in `LastRow` (the `ID` aggregate), if it sent one.
+fn doc_tong(v: &Value) -> Option<usize> {
+    let hang = v["LastRow"].as_array()?.first()?.as_object()?;
+    let so = |s: &str| {
+        let d: String = s.chars().filter(char::is_ascii_digit).collect();
+        d.parse().ok()
+    };
+    hang.iter()
+        .find(|(k, _)| k.ends_with(".COUNT") && !k.contains(".group"))
+        .and_then(|(_, x)| x.as_str().and_then(so))
+        .or_else(|| hang.get("ID").and_then(Value::as_str).and_then(so))
+}
+
+/// `NextHref` from a client is a query string and nothing else.
+pub fn kiem_con_tro(href: &str) -> Result<(), String> {
+    let ok = href.starts_with('?')
+        && href.len() < 4096
+        && !href
+            .chars()
+            .any(|c| c.is_whitespace() || c == '#' || c.is_control());
+    if ok {
+        Ok(())
+    } else {
+        Err("`con_tro` không hợp lệ".into())
+    }
+}
+
+impl GraphClient {
+    /// One page of the `ViewXml`; `href` is the `NextHref` of the page before (or `""`).
+    pub async fn doc_trang_xem(&self, n: &Nguon, xml: &str, href: &str) -> Result<Trang, LoiTeams> {
+        let (scope, web) = crate::don::web_cua_list(&n.list_url)?;
+        let url = format!(
+            "{web}/_api/web/lists(guid'{}')/RenderListDataAsStream{href}",
+            n.list_id
+        );
+        let than = json!({"parameters": {"RenderOptions": 2, "ViewXml": xml}}).to_string();
+        let yc = YeuCau {
+            accept: Some(NOMETADATA),
+            ..YeuCau::post(&url, &than).scope(&scope)
+        };
+        let v: Value =
+            serde_json::from_str(&self.get_json(yc).await?).map_err(|e| loi(e.to_string()))?;
+        Ok(Trang {
+            dong: v["Row"].as_array().cloned().unwrap_or_default(),
+            tiep: v["NextHref"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            tong: doc_tong(&v),
+        })
+    }
+}
+
+/// One item of the table, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Muc {
+    Nhom {
+        label: String,
+        count: usize,
+        level: u8,
+    },
+    /// The row at this index of the page, under these group labels (one per level).
+    Don { chi_so: usize, nhom: Vec<String> },
+}
+
+fn o_chu(v: &Value) -> String {
+    crate::che_do_xem::o_chu(v)
+}
+
+/// Lays the rows of a page out with group headers. A row starts a group when SharePoint sends
+/// the group's `.groupdisp` or `.COUNT.group` with it; a page without any such key falls back to
+/// comparing the cell text. `truoc` are the labels the page before ended in: a header that only
+/// repeats them on the first row is the same group going on, not a new one.
+pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, Vec<String>) {
+    let co_key = |r: &Value, c: &str, ky: &str| !r[format!("{c}.{ky}")].is_null();
+    let co_dau = rows.iter().any(|r| {
+        nhom.iter()
+            .any(|c| co_key(r, c, "groupdisp") || co_key(r, c, "COUNT.group"))
+    });
+    let mut cur: Vec<String> = truoc.to_vec();
+    cur.resize(nhom.len(), String::new());
+    let mut ra: Vec<Muc> = Vec::new();
+    // Headers SharePoint did not size are counted by their rows.
+    let mut dem_tay: Vec<Option<usize>> = vec![None; nhom.len()];
+    for (chi_so, r) in rows.iter().enumerate() {
+        let mut moi = false;
+        for (i, c) in nhom.iter().enumerate() {
+            let hien = r[format!("{c}.groupdisp")].as_str().unwrap_or("");
+            let label = if hien.is_empty() {
+                let t = o_chu(crate::che_do_xem::gia_tri(r, c));
+                if t.is_empty() {
+                    "(Trống)".to_string()
+                } else {
+                    t
+                }
+            } else {
+                hien.to_string()
+            };
+            let co_header = if co_dau {
+                co_key(r, c, "groupdisp") || co_key(r, c, "COUNT.group")
+            } else {
+                label != cur[i]
+            };
+            let tiep = chi_so == 0 && !moi && label == cur[i];
+            if moi || cur[i].is_empty() || (co_header && !tiep) {
+                moi = true;
+                cur[i] = label.clone();
+                let dem = r[format!("{c}.COUNT.group")]
+                    .as_str()
+                    .and_then(|s| s.parse::<usize>().ok());
+                dem_tay[i] = dem.is_none().then_some(ra.len());
+                ra.push(Muc::Nhom {
+                    label,
+                    count: dem.unwrap_or(0),
+                    level: (i + 1) as u8,
+                });
+            }
+        }
+        for vt in dem_tay.iter().flatten() {
+            if let Muc::Nhom { count, .. } = &mut ra[*vt] {
+                *count += 1;
+            }
+        }
+        ra.push(Muc::Don {
+            chi_so,
+            nhom: cur.clone(),
+        });
+    }
+    (ra, cur)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +545,100 @@ mod tests {
         b
     }
 
+    fn ctx<'a>(xong: &'a [String]) -> CtxXml<'a> {
+        CtxXml {
+            trang_thai: Ok("TT"),
+            xong,
+        }
+    }
+
+    fn xml(b: &BoBa) -> String {
+        let xong: Vec<String> = TRANG_THAI_XONG.iter().map(|x| x.to_string()).collect();
+        viewxml(b, &["Title".into()], &cots(), &ctx(&xong), 100).unwrap()
+    }
+
+    #[test]
+    fn all_has_no_where_group_and_sorts_newest_created_first() {
+        let x = xml(&BoBa::default());
+        assert!(!x.contains("<Where>") && !x.contains("GroupBy"));
+        assert!(x.contains("<OrderBy><FieldRef Name=\"Created\" Ascending=\"FALSE\"/></OrderBy>"));
+        assert!(x.contains("<RowLimit Paged=\"TRUE\">100</RowLimit>"));
+    }
+
+    #[test]
+    fn groups_lead_the_order_and_a_sort_on_a_group_sets_its_direction() {
+        let x = xml(&ba(
+            json!({"nhom": [{"cot": "TT"}, {"cot": "HAN"}], "sap_xep": {"cot": "HAN", "giam": true}}),
+        ));
+        assert!(x.contains(
+            "<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"TT\"/><FieldRef Name=\"HAN\"/></GroupBy>"
+        ));
+        assert!(x.contains(
+            "<OrderBy><FieldRef Name=\"TT\" Ascending=\"TRUE\"/><FieldRef Name=\"HAN\" Ascending=\"FALSE\"/><FieldRef Name=\"Created\" Ascending=\"FALSE\"/></OrderBy>"
+        ));
+    }
+
+    #[test]
+    fn values_of_one_column_are_or_and_columns_are_and() {
+        let x = xml(&ba(json!({"loc": {"TT": ["A", "B", ""], "NL": ["@Me"]}})));
+        assert!(x.contains("<Or><Or><Eq><FieldRef Name=\"TT\"/><Value Type=\"Choice\">A</Value></Eq><Eq><FieldRef Name=\"TT\"/><Value Type=\"Choice\">B</Value></Eq></Or><IsNull><FieldRef Name=\"TT\"/></IsNull></Or>"), "{x}");
+        assert!(x.contains("<Includes><FieldRef Name=\"NL\" LookupId=\"TRUE\"/><Value Type=\"Integer\"><UserID/></Value></Includes>"));
+    }
+
+    #[test]
+    fn relative_dates_use_today_and_overdue_leaves_out_done_statuses() {
+        let x = xml(&ba(json!({"loc": {"HAN": {"tuong_doi": "qua_han"}}})));
+        assert!(x.contains("<Lt><FieldRef Name=\"HAN\"/><Value Type=\"DateTime\" IncludeTimeValue=\"FALSE\"><Today/></Value></Lt>"));
+        assert!(x.contains("<IsNull><FieldRef Name=\"TT\"/></IsNull><Neq><FieldRef Name=\"TT\"/><Value Type=\"Choice\">Đã hoàn thành</Value></Neq>"));
+        assert!(x.contains("Đã nhập giá"));
+        let y = xml(&ba(json!({"loc": {"HAN": {"tuong_doi": "7_ngay"}}})));
+        assert!(y.contains("<Geq>") && y.contains("<Today OffsetDays=\"7\"/>"));
+        assert!(
+            xml(&ba(json!({"loc": {"HAN": {"tuong_doi": "hom_nay"}}})))
+                .contains("<Eq><FieldRef Name=\"HAN\"/>")
+        );
+    }
+
+    #[test]
+    fn overdue_needs_the_status_role_follows_its_kind_and_takes_the_done_list_from_the_caller() {
+        let b = ba(json!({"loc": {"HAN": {"tuong_doi": "qua_han"}}}));
+        let khong = CtxXml {
+            trang_thai: Err("Nguồn `N` chưa gán cột cho vai trạng thái.".into()),
+            xong: &[],
+        };
+        let e = viewxml(&b, &["Title".into()], &cots(), &khong, 100).unwrap_err();
+        assert!(e.contains("Quá hạn") && e.contains("vai trạng thái"), "{e}");
+        // A status of another kind, and a list of the caller's own.
+        let xong = ["Xong".to_string()];
+        let loai = CtxXml {
+            trang_thai: Ok("LOAI"),
+            xong: &xong,
+        };
+        let x = viewxml(&b, &["Title".into()], &cots(), &loai, 100).unwrap();
+        assert!(
+            x.contains("<Value Type=\"MultiChoice\">Xong</Value>") && !x.contains("Đã nhập giá")
+        );
+        // No done status at all: only the date counts.
+        let het = CtxXml {
+            trang_thai: Ok("TT"),
+            xong: &[],
+        };
+        assert!(
+            !viewxml(&b, &["Title".into()], &cots(), &het, 100)
+                .unwrap()
+                .contains("Neq")
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_ignores_the_page_size_only() {
+        let xml = |b: &BoBa, lo| viewxml(b, &["Title".into()], &cots(), &ctx(&[]), lo).unwrap();
+        let b = BoBa::default();
+        assert_eq!(dau_van_tay(&xml(&b, 100)), dau_van_tay(&xml(&b, 7)));
+        let khac = ba(json!({"loc": {"TT": ["A"]}}));
+        assert_ne!(dau_van_tay(&xml(&b, 100)), dau_van_tay(&xml(&khac, 100)));
+    }
+
     #[test]
     fn bad_queries_name_the_problem() {
         let mut b = BoBa::default();
@@ -255,6 +667,8 @@ mod tests {
             &mut b,
         );
         assert!(e.contains("tối đa 100"), "{e}");
+        assert!(kiem_con_tro("?Paged=TRUE&p_ID=5").is_ok());
+        assert!(kiem_con_tro("/_api/x").is_err() && kiem_con_tro("?a b").is_err());
     }
 
     #[test]
@@ -265,5 +679,103 @@ mod tests {
         b.ghi_de(&json!({"sap_xep": null}), &cots()).unwrap();
         assert_eq!(b.sap_xep, None);
         assert_eq!(b.nhom, ["TT"]);
+    }
+
+    fn r(id: &str, tt: &str, dau: Option<(&str, &str)>) -> Value {
+        let mut v = json!({"ID": id, "TT": tt});
+        if let Some((n, c)) = dau {
+            v["TT.groupdisp"] = json!(n);
+            v["TT.COUNT.group"] = json!(c);
+        }
+        v
+    }
+
+    #[test]
+    fn a_header_comes_where_sharepoint_sends_one_and_a_multi_value_order_sits_in_both_groups() {
+        // Order 1 has two values, so SharePoint lists it under both.
+        let rows = [
+            r("1", "A, B", Some(("A", "2"))),
+            r("2", "A", None),
+            r("1", "A, B", Some(("B", "1"))),
+        ];
+        let (m, fin) = xep_muc(&rows, &["TT".into()], &[]);
+        assert_eq!(fin, ["B"]);
+        assert_eq!(
+            m[0],
+            Muc::Nhom {
+                label: "A".into(),
+                count: 2,
+                level: 1
+            }
+        );
+        assert_eq!(
+            m[3],
+            Muc::Nhom {
+                label: "B".into(),
+                count: 1,
+                level: 1
+            }
+        );
+        assert_eq!(
+            m[4],
+            Muc::Don {
+                chi_so: 2,
+                nhom: vec!["B".into()]
+            }
+        );
+        assert_eq!(m.len(), 5);
+    }
+
+    #[test]
+    fn a_page_without_headers_groups_by_text_and_counts_its_rows() {
+        let rows = [r("1", "X", None), r("2", "X", None), r("3", "", None)];
+        let (m, _) = xep_muc(&rows, &["TT".into()], &[]);
+        assert_eq!(
+            m[0],
+            Muc::Nhom {
+                label: "X".into(),
+                count: 2,
+                level: 1
+            }
+        );
+        assert_eq!(
+            m[3],
+            Muc::Nhom {
+                label: "(Trống)".into(),
+                count: 1,
+                level: 1
+            }
+        );
+    }
+
+    #[test]
+    fn the_next_page_goes_on_in_the_group_the_page_before_ended_in() {
+        let rows = [r("5", "A", None), r("6", "A", Some(("A", "9"))).clone()];
+        let (m, _) = xep_muc(&rows[..1], &["TT".into()], &["A".into()]);
+        assert_eq!(
+            m,
+            [Muc::Don {
+                chi_so: 0,
+                nhom: vec!["A".into()]
+            }]
+        );
+        // The same group sent again on the first row is not a second header.
+        let (m, _) = xep_muc(
+            &[r("5", "A", Some(("A", "9")))],
+            &["TT".into()],
+            &["A".into()],
+        );
+        assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn the_total_comes_from_the_id_aggregate() {
+        let v = json!({"LastRow": [{"ID": "<b>Count&nbsp;=&nbsp;123</b>", "ID.COUNT": "123"}]});
+        assert_eq!(doc_tong(&v), Some(123));
+        assert_eq!(
+            doc_tong(&json!({"LastRow": [{"ID": "Count = 7"}]})),
+            Some(7)
+        );
+        assert_eq!(doc_tong(&json!({})), None);
     }
 }

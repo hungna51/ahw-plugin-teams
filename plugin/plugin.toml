@@ -28,6 +28,12 @@ kind = "dir"
 description = "Thư mục chứa đơn đã hoàn thành. Nhiều kho thì gõ thêm đường dẫn, ngăn cách bằng dấu ;."
 
 [[setting]]
+key = "trang_thai_xong"
+label = "Trạng thái xong"
+kind = "text"
+description = "Các trạng thái coi là đã xong, ngăn cách bằng dấu , hoặc ;. Đơn có trạng thái này không bị tính là quá hạn. Bỏ trống thì dùng: Đã hoàn thành, Đã nhập giá."
+
+[[setting]]
 key = "thu_muc_tai"
 label = "Thư mục tải tệp"
 kind = "dir"

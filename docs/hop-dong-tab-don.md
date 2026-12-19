@@ -1,7 +1,5 @@
 # Hợp đồng tab Đơn (plugin ↔ AHW)
 
-> **Phạm vi PR này (A):** chỉ có `cot`, `cot_hien`, `columns`, `ap_dung`, `ds_che_do_xem`, `ghi_chu`, các chế độ xem và lệnh `che-do-xem-luu`; `dong` luôn rỗng. Truy vấn CAML (`lo`, `con_tro`, dòng, dòng nhóm, `tong`, `tag`/`ids`) ở PR kế (B).
-
 Áp dụng từ G14 v2 (việc B1). Mọi tên trường dưới đây đã có trong code; chỗ nào **mới** thì ghi rõ. Mọi ví dụ là dữ liệu bịa.
 
 Lệnh: `teams-plugin tab don [nguon [tai_khoan]]`. Đối số CLI giữ nguyên. **Tab trong app không có input `tai_khoan`**: tab luôn dùng tài khoản mặc định `mac_dinh_workflow`; đối số `tai_khoan` thứ hai của lệnh CLI và công cụ vẫn có (G14 điều 2).
@@ -39,8 +37,8 @@ Hai kiểu trả lời, chọn theo stdin:
 | `sap_xep` | `{cot, giam}` hoặc `null`. Một cột. Cột cũng là cột nhóm thì chỉnh chiều của nhóm đó. |
 | `loc` | Đối tượng `{<cột>: giá trị}`. Giá trị là **danh sách** (HOẶC trong một cột; giữa các cột là VÀ; tối đa 50 giá trị mỗi cột) hoặc `{"tuong_doi": …}`. |
 | `lo` | Số đơn mỗi trang, 1 đến 500, mặc định 100. |
-| `con_tro` | Chuỗi nhận ở trang trước (`con_tro` của trả lời). Chuỗi mờ: AHW chép lại, không sửa. Gửi kèm đúng `nhom`, `sap_xep`, `loc`, `che_do_xem` của trang đầu. |
-| `tag`, `ids` | **Dành cho B5, B6.** Gửi lúc này thì lỗi "chưa được hỗ trợ". |
+| `con_tro` | Chuỗi nhận ở trang trước (`con_tro` của trả lời). Chuỗi mờ: AHW chép lại, không sửa; nó mang dấu vân tay của truy vấn (không kể `lo`), nên cùng `con_tro` mà đổi `nhom`, `sap_xep`, `loc`, `che_do_xem` thì lỗi "`con_tro` không hợp lệ". Gửi kèm đúng `nhom`, `sap_xep`, `loc`, `che_do_xem` của trang đầu. |
+| `tag`, `ids` | **Dành cho B5, B6.** `null` hoặc `[]` được chấp nhận (không hỏi gì); danh sách có phần tử, hoặc kiểu khác, thì lỗi "chưa được hỗ trợ". |
 
 Quy tắc ghi đè: `nhom`, `sap_xep`, `loc` nếu **có mặt** (kể cả `[]`, `null`, `{}`) thì thay phần tương ứng của chế độ xem; vắng thì lấy của chế độ xem. Nhờ đó AHW gửi trạng thái đang làm việc mà không phải lưu chế độ xem.
 
@@ -49,7 +47,7 @@ Giá trị trong `loc`:
 - `"…"` thường: bằng giá trị đó. Cột ngày: `YYYY-MM-DD`. Cột số: chữ số. Cột Có/Không: `"Có"` hoặc `"Không"`.
 - `""` (chuỗi rỗng): ô trống.
 - `"@Me"`: người đang đăng nhập (chỉ cột người; email của tài khoản mặc định).
-- `{"tuong_doi": "qua_han" | "hom_nay" | "7_ngay"}` (chỉ cột ngày): quá hạn (nhỏ hơn hôm nay **và** trạng thái không phải "Đã hoàn thành", "Đã nhập giá"; cột trạng thái lấy theo vai `trang_thai` của nguồn), đúng hôm nay, từ hôm nay đến 7 ngày tới. Danh sách trạng thái xong cố định trong mã; B6 cho cấu hình.
+- `{"tuong_doi": "qua_han" | "hom_nay" | "7_ngay"}` (chỉ cột ngày): quá hạn (nhỏ hơn hôm nay **và** trạng thái không phải "Đã hoàn thành", "Đã nhập giá"; cột trạng thái lấy theo vai `trang_thai` của nguồn), đúng hôm nay, từ hôm nay đến 7 ngày tới. Danh sách trạng thái xong là cài đặt `trang_thai_xong` của plugin (ngăn cách `,` hoặc `;`; mặc định "Đã hoàn thành", "Đã nhập giá"). Nguồn chưa gán vai `trang_thai` thì chọn "Quá hạn" báo lỗi nêu vai thiếu.
 
 Cột sai tên, giá trị sai dạng, quá giới hạn (50 giá trị mỗi cột, 100 giá trị tất cả các cột; không lọc và không sắp xếp được cột nhiều dòng; không sắp xếp được cột nhiều giá trị): lệnh thoát mã 1, thông báo tiếng Việt ở stderr nêu cột; không gửi truy vấn dữ liệu.
 
