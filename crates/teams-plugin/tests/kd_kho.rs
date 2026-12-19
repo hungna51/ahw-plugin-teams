@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::Stdio;
-use support::{Rig, TOKEN_AI};
+use support::{FakeServer, Rig, TOKEN_AI, route};
 use teams_graph::kho::{BanGhi, Kho};
 use teams_graph::nguon::Vai;
 
@@ -15,13 +15,17 @@ fn chay(rig: &Rig, args: &[&str]) -> (bool, Value, String) {
 }
 
 fn chay_vao(rig: &Rig, args: &[&str], vao: &Value) -> (bool, Value, String) {
+    chay_url(rig, args, vao, "http://127.0.0.1:1")
+}
+
+fn chay_url(rig: &Rig, args: &[&str], vao: &Value, url: &str) -> (bool, Value, String) {
     let mut con = rig
         .command()
         .args(args)
         .env("AHW_SETTING_TENANT_ID", "tenant")
         .env("AHW_SETTING_CLIENT_ID", "client")
-        .env("AHW_TEAMS_LOGIN_URL", "http://127.0.0.1:1")
-        .env("AHW_TEAMS_GRAPH_URL", "http://127.0.0.1:1")
+        .env("AHW_TEAMS_LOGIN_URL", url)
+        .env("AHW_TEAMS_GRAPH_URL", url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -157,11 +161,20 @@ fn kd_vai_chu_y_co_trong_tat_ca_va_trong_giao_dien_thiet_lap() {
     assert_eq!("chu_y".parse::<Vai>(), Ok(Vai::ChuY));
     // The setup tab assigns it like any role and keeps it in sources.json.
     let rig = rig();
-    let (ok, _, loi) = chay_vao(
-        &rig,
-        &["tab", "thiet-lap", "gan-vai"],
-        &json!({"inputs": {"nguon": "N1", "chu_y": "CY"}}),
-    );
+    let sv = FakeServer::start(vec![
+        route(
+            "GET /v1.0/sites/s1/lists/l1/columns",
+            "200 OK",
+            json!({"value": [{"name": "CY", "displayName": "Chú ý", "text": {}}]}),
+        ),
+        route(
+            "POST /tenant/oauth2/v2.0/token",
+            "200 OK",
+            json!({"access_token": "ACC", "refresh_token": "R", "expires_in": 3600, "scope": "User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All"}),
+        ),
+    ]);
+    let vao = json!({"inputs": {"nguon": "N1", "chu_y": "CY"}});
+    let (ok, _, loi) = chay_url(&rig, &["tab", "thiet-lap", "gan-vai"], &vao, &sv.url);
     assert!(ok, "{loi}");
     assert_eq!(
         rig.json(rig.data().join("sources.json"))["nguon"][0]["vai"]["chu_y"],

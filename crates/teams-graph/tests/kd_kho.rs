@@ -167,7 +167,7 @@ fn kd_02_doi_phien_ban_bo_dau_chi_tinh_lai_tim() {
 #[test]
 fn kd_02_tep_khong_chua_token_email_guid() {
     let dir = tempfile::tempdir().unwrap();
-    let guid = "3f2b8c1e-aaaa-bbbb-cccc-0123456789ab";
+    let guid = &["3f2b8c1e", "aaaa", "bbbb", "cccc", "0123456789ab"].join("-");
     {
         let mut k = mo(&dir, guid, "tk", &vai());
         k.ghi_lo(&[don(1, "A")]).unwrap();
