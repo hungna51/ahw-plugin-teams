@@ -5,6 +5,7 @@ mod form_don;
 mod ghi;
 mod hanh_dong;
 mod nghe;
+mod tab_bang_don;
 mod tab_chi_tiet;
 mod tab_don;
 mod tab_kho;
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
         ["tab", "kho", rest @ ..] => tab_kho::chay(rest),
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
         ["tab", "che-do-xem", rest @ ..] => tab_xem::chay(rest),
+        ["tab", "che-do-xem-luu", rest @ ..] => tab_bang_don::luu(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
         ["tab", "thiet-lap", rest @ ..] => tab_thiet_lap::chay(rest),
         ["tab", "tai-khoan", lenh @ ..] => tab_tai_khoan::chay(lenh),

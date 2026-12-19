@@ -97,6 +97,12 @@ pub struct Cot {
     pub rich_text: bool,
     pub lua_chon: Vec<LuaChon>,
     pub mau_nguoi: Option<String>,
+    /// The column holds several values (`AllowMultipleValues`, or a `*Multi` type).
+    #[serde(default)]
+    pub nhieu: bool,
+    /// Every value of a choice column, in the order of the list (colours are in `lua_chon`).
+    #[serde(default)]
+    pub gia_tri: Vec<String>,
 }
 
 impl Cot {
@@ -277,7 +283,18 @@ fn doc_cot(c: &Value) -> Option<Cot> {
         })
         .flatten();
     let rich_text = loai == "Note" && co("RichText");
+    let gia_tri: Vec<String> = c
+        .get("Choices")
+        .and_then(|x| x.get("results").unwrap_or(x).as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     Some(Cot {
+        nhieu: co("AllowMultipleValues") || loai.ends_with("Multi") || loai == "MultiChoice",
+        gia_tri,
         nhan: chu("Title"),
         kieu: kieu_cua(&loai, dinh_dang),
         bat_buoc: co("Required"),
@@ -479,7 +496,7 @@ pub async fn bieu_mau_tai(
     ))
     .await?;
     let cot = doc(format!(
-        "{goc}/fields?$filter=Hidden%20eq%20false&$select=InternalName,Title,TypeAsString,ReadOnlyField,CustomFormatter,Required,RichText,DisplayFormat"
+        "{goc}/fields?$filter=Hidden%20eq%20false&$select=InternalName,Title,TypeAsString,ReadOnlyField,CustomFormatter,Required,RichText,DisplayFormat,AllowMultipleValues,Choices"
     ))
     .await?;
     let mo_ta = dung_mo_ta(&loai, &cot);

@@ -204,6 +204,7 @@ fn i_gd_01a_orders_tab_filters_by_role_and_code_with_clickable_rows() {
     let rig = support::Rig::new();
     rig.seed_sources(&sv.url);
 
+    rig.dat_mac_dinh("Nguoi");
     let out = run_tab(
         &rig,
         &sv.url,
@@ -211,7 +212,6 @@ fn i_gd_01a_orders_tab_filters_by_role_and_code_with_clickable_rows() {
         &json!({
             "inputs": {
                 "nguon": "N1",
-                "tai_khoan": "Nguoi",
                 "trang_thai": "X",
                 "tim": "AB"
             }

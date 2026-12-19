@@ -104,11 +104,12 @@ fn run(rig: &support::Rig, sv: &FakeServer, args: &[&str], stdin: &Value) -> Val
 }
 
 fn don(rig: &support::Rig, sv: &FakeServer, che_do: &str) -> Value {
+    rig.dat_mac_dinh("Nguoi");
     run(
         rig,
         sv,
         &["tab", "don"],
-        &json!({"inputs": {"nguon": "N1", "tai_khoan": "Nguoi", "che_do_xem": che_do}}),
+        &json!({"inputs": {"nguon": "N1", "che_do_xem": che_do}}),
     )
 }
 
@@ -185,11 +186,12 @@ fn i_cx_01_view_choice_lists_table_views_only_and_defaults_to_the_default_view()
     lich["ViewType"] = json!("CALENDAR");
     vs.extend([an, lich]);
     let (sv, rig) = start(vec![views(vs), fields(), rows(vec![row(1, "AB-1", "X")])]);
+    rig.dat_mac_dinh("Nguoi");
     let out = run(
         &rig,
         &sv,
         &["tab", "don"],
-        &json!({"inputs": {"nguon": "N1", "tai_khoan": "Nguoi"}}),
+        &json!({"inputs": {"nguon": "N1"}}),
     );
     let input = loc_action(&out)["inputs"]
         .as_array()
@@ -318,11 +320,12 @@ fn i_cx_06_unreadable_views_fall_back_to_the_old_table_with_microsoft_reason() {
             json!({"value": [{"id": "l1", "webUrl": "{URL}/sites/A/Lists/B"}]}),
         ),
     ]);
+    rig.dat_mac_dinh("Nguoi");
     let out = run(
         &rig,
         &sv,
         &["tab", "don"],
-        &json!({"inputs": {"nguon": "N1", "tai_khoan": "Nguoi"}}),
+        &json!({"inputs": {"nguon": "N1"}}),
     );
     assert_eq!(table(&out)["rows"].as_array().unwrap().len(), 1);
     assert!(out.to_string().contains("Access denied for views"), "{out}");
@@ -345,11 +348,12 @@ fn i_cx_07_with_a_view_the_role_filters_are_hidden_but_search_stays() {
         fields(),
         rows(vec![row(1, "AB-1", "X"), row(2, "CD-2", "X")]),
     ]);
+    rig.dat_mac_dinh("Nguoi");
     let out = run(
         &rig,
         &sv,
         &["tab", "don"],
-        &json!({"inputs": {"nguon": "N1", "tai_khoan": "Nguoi", "che_do_xem": "Tiến độ", "tim": "AB"}}),
+        &json!({"inputs": {"nguon": "N1", "che_do_xem": "Tiến độ", "tim": "AB"}}),
     );
     let names: Vec<&str> = loc_action(&out)["inputs"]
         .as_array()

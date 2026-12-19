@@ -113,14 +113,17 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     }
 
     let nguon = chon_nguon_tab(&so_nguon, o_chu(&inputs, "nguon"), arg_nguon)?;
-    let tk = chon_tai_khoan_tab(&so_tk, o_chu(&inputs, "tai_khoan"), arg_tk)?;
+    // The tab has no account picker: it uses the default account of the workflow (G14 item 2).
+    let tk = chon_tai_khoan_tab(&so_tk, "", arg_tk)?;
 
     let (gc, rt) = crate::tab_xem::mo_client(tk)?;
-    let canh_bao =
-        match crate::tab_xem::ve_don(&gc, &rt, nguon, tk, (&so_nguon, &so_tk), &thu_muc, &inputs) {
-            Ok(man) => return Ok(man),
-            Err(e) => e,
-        };
+    if stdin.get("truy_van").is_some() {
+        return crate::tab_bang_don::tra_loi(&gc, &rt, nguon, &thu_muc, &stdin);
+    }
+    let canh_bao = match crate::tab_xem::ve_don(&gc, &rt, nguon, tk, &so_nguon, &thu_muc, &inputs) {
+        Ok(man) => return Ok(man),
+        Err(e) => e,
+    };
 
     let f_tt = o_chu(&inputs, "trang_thai");
     let f_nl = o_chu(&inputs, "nguoi_lam");
@@ -172,7 +175,6 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             )
         };
     let ds_nguon: Vec<String> = so_nguon.nguon.iter().map(|n| n.ten.clone()).collect();
-    let ds_tk: Vec<String> = so_tk.tai_khoan.iter().map(|t| t.nhan.clone()).collect();
 
     Ok(json!({
         "view": "sections",
@@ -188,7 +190,6 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
                         "timeout_s": 60,
                         "inputs": [
                             { "name": "nguon", "label": "Nguồn", "kind": "choice", "choices": ds_nguon, "default": nguon.ten },
-                            { "name": "tai_khoan", "label": "Tài khoản", "kind": "choice", "choices": ds_tk, "default": tk.nhan },
                             { "name": "trang_thai", "label": "Trạng thái", "kind": "text", "default": f_tt },
                             { "name": "nguoi_lam", "label": "Người làm", "kind": "text", "default": f_nl },
                             { "name": "nguoi_check", "label": "Người check", "kind": "text", "default": f_nc },

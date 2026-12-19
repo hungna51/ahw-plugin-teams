@@ -72,6 +72,8 @@ pub fn mo_ta_du_phong(cots: &[CotList]) -> MoTaBieuMau {
             rich_text: c.chu_html,
             lua_chon: Vec::new(),
             mau_nguoi: None,
+            nhieu: false,
+            gia_tri: Vec::new(),
         })
         .collect();
     MoTaBieuMau {

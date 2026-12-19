@@ -1,0 +1,135 @@
+# Hợp đồng tab Đơn (plugin ↔ AHW)
+
+> **Phạm vi PR này (A):** chỉ có `cot`, `cot_hien`, `columns`, `ap_dung`, `ds_che_do_xem`, `ghi_chu`, các chế độ xem và lệnh `che-do-xem-luu`; `dong` luôn rỗng. Truy vấn CAML (`lo`, `con_tro`, dòng, dòng nhóm, `tong`, `tag`/`ids`) ở PR kế (B).
+
+Áp dụng từ G14 v2 (việc B1). Mọi tên trường dưới đây đã có trong code; chỗ nào **mới** thì ghi rõ. Mọi ví dụ là dữ liệu bịa.
+
+Lệnh: `teams-plugin tab don [nguon [tai_khoan]]`. Đối số CLI giữ nguyên. **Tab trong app không có input `tai_khoan`**: tab luôn dùng tài khoản mặc định `mac_dinh_workflow`; đối số `tai_khoan` thứ hai của lệnh CLI và công cụ vẫn có (G14 điều 2).
+
+Hai kiểu trả lời, chọn theo stdin:
+
+- Stdin **không có** khóa `truy_van`: bảng cũ (`view: "sections"`, chế độ xem của SharePoint), như trước.
+- Stdin **có** khóa `truy_van` (kể cả `{}`): bảng dạng dữ liệu, mô tả dưới đây (`view: "bang_don"`).
+
+## Vào
+
+```json
+{
+  "inputs": { "nguon": "Đơn hàng" },
+  "truy_van": {
+    "che_do_xem": "ALL",
+    "nhom": [{ "cot": "TT" }, { "cot": "HAN" }],
+    "sap_xep": { "cot": "SL", "giam": true },
+    "loc": {
+      "TT": ["Đang check", "Chưa triển khai", ""],
+      "NL": ["@Me"],
+      "HAN": { "tuong_doi": "qua_han" }
+    },
+    "lo": 100,
+    "con_tro": "…"
+  }
+}
+```
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `inputs.nguon` | Tên nguồn (như cũ). Bỏ trống thì nguồn đầu. |
+| `che_do_xem` | `ALL` (mặc định), `Tiến độ`, hoặc tên chế độ xem đã lưu. Tên không còn thì dùng `ALL` và ghi vào `ghi_chu`. |
+| `nhom` | Tối đa **2 cấp**, mỗi phần tử `{cot}` (tên trong của cột). Cột trùng hoặc quá 2 cấp: lỗi. |
+| `sap_xep` | `{cot, giam}` hoặc `null`. Một cột. Cột cũng là cột nhóm thì chỉnh chiều của nhóm đó. |
+| `loc` | Đối tượng `{<cột>: giá trị}`. Giá trị là **danh sách** (HOẶC trong một cột; giữa các cột là VÀ; tối đa 50 giá trị mỗi cột) hoặc `{"tuong_doi": …}`. |
+| `lo` | Số đơn mỗi trang, 1 đến 500, mặc định 100. |
+| `con_tro` | Chuỗi nhận ở trang trước (`con_tro` của trả lời). Chuỗi mờ: AHW chép lại, không sửa. Gửi kèm đúng `nhom`, `sap_xep`, `loc`, `che_do_xem` của trang đầu. |
+| `tag`, `ids` | **Dành cho B5, B6.** Gửi lúc này thì lỗi "chưa được hỗ trợ". |
+
+Quy tắc ghi đè: `nhom`, `sap_xep`, `loc` nếu **có mặt** (kể cả `[]`, `null`, `{}`) thì thay phần tương ứng của chế độ xem; vắng thì lấy của chế độ xem. Nhờ đó AHW gửi trạng thái đang làm việc mà không phải lưu chế độ xem.
+
+Giá trị trong `loc`:
+
+- `"…"` thường: bằng giá trị đó. Cột ngày: `YYYY-MM-DD`. Cột số: chữ số. Cột Có/Không: `"Có"` hoặc `"Không"`.
+- `""` (chuỗi rỗng): ô trống.
+- `"@Me"`: người đang đăng nhập (chỉ cột người; email của tài khoản mặc định).
+- `{"tuong_doi": "qua_han" | "hom_nay" | "7_ngay"}` (chỉ cột ngày): quá hạn (nhỏ hơn hôm nay **và** trạng thái không phải "Đã hoàn thành", "Đã nhập giá"; cột trạng thái lấy theo vai `trang_thai` của nguồn), đúng hôm nay, từ hôm nay đến 7 ngày tới. Danh sách trạng thái xong cố định trong mã; B6 cho cấu hình.
+
+Cột sai tên, giá trị sai dạng, quá giới hạn (50 giá trị mỗi cột, 100 giá trị tất cả các cột; không lọc và không sắp xếp được cột nhiều dòng; không sắp xếp được cột nhiều giá trị): lệnh thoát mã 1, thông báo tiếng Việt ở stderr nêu cột; không gửi truy vấn dữ liệu.
+
+Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `RenderListDataAsStream`), nên số đếm đúng cả khi chưa tải hết.
+
+- Không sắp xếp thì đơn **mới nhất trước theo ngày tạo** (`Created` giảm dần).
+- Cột nhiều giá trị (`nhieu: true`): nhóm theo cột đó thì plugin **giữ nguyên kết quả `GroupBy` của SharePoint**, một đơn nằm ở cả các nhóm của nó, đơn không có giá trị vào "(Trống)". Plugin không tự tách giá trị.
+
+## Ra
+
+```json
+{
+  "view": "bang_don",
+  "nguon": "Đơn hàng",
+  "che_do_xem": "ALL",
+  "ap_dung": { "nhom": [], "sap_xep": null, "loc": {} },
+  "ds_che_do_xem": [ { "ten": "ALL", "co_san": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } } ],
+  "cot": [ { "ten": "TT", "ten_hien": "Trạng thái", "kieu": "choice", "nhieu": false,
+             "lua_chon": [ { "gia_tri": "Đang check", "mau": "#F2C94C" } ] } ],
+  "cot_hien": ["LinkTitle", "TT", "HAN"],
+  "columns": ["Mã đơn", "Trạng thái", "Hạn"],
+  "dong": [
+    { "group": { "label": "Đang check", "count": 7, "level": 1 } },
+    { "id": "12", "cells": ["AB-12", { "pills": [{ "label": "Đang check", "color": "#F2C94C" }] }, "2099-01-05"],
+      "color": "#F5A9D0", "nhom": ["Đang check"] }
+  ],
+  "nhom": [ { "cot": "TT", "cap": 1 } ],
+  "has_more": true,
+  "con_tro": "…",
+  "tong": 183,
+  "ghi_chu": []
+}
+```
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `che_do_xem` | Chế độ xem đã áp dụng (sau khi rơi về `ALL` nếu tên không còn). |
+| `ap_dung` | Bộ ba `{nhom, sap_xep, loc}` đã chạy thật (chế độ xem cộng phần ghi đè). Nút Nhóm, Sắp xếp, Filters theo đây. |
+| `ds_che_do_xem` | Các chế độ xem: `ALL`, `Tiến độ` (`co_san: true`), rồi các chế độ xem đã lưu (`co_san: false`). `ba` là bộ ba của nó. |
+| `cot` | **Mới.** Định nghĩa **mọi cột** (không ẩn) của danh sách, đọc từ SharePoint, **chỉ có ở trang đầu** (không có `con_tro` trong stdin). Xem dưới. |
+| `cot_hien` | **Mới.** Tên trong của các cột hiện trong bảng, theo thứ tự: cột của chế độ xem mặc định của SharePoint; không đọc được thì cột có vai và `Title`. `columns` là tên hiển thị của chúng, cùng thứ tự. |
+| `dong` | Các dòng của **một trang**, theo thứ tự hiện. Dòng đơn: `id`, `cells` (như cũ: chữ, `{pills}`, `{people}`), `color` (như cũ, nếu có). Dòng nhóm `{group: {label, count, level}}` (như cũ) **chỉ có khi đang nhóm**. `count` là cỡ nhóm do SharePoint đếm (cả phần chưa tải). |
+| `dong[].nhom` | **Mới**, chỉ khi đang nhóm: nhãn các nhóm của dòng, cấp 1 rồi cấp 2. **Khóa dòng = (`nhom`, `id`)**: cùng một `id` có thể xuất hiện ở hai nhóm. |
+| `nhom` | **Mới**, **chỉ khi đang nhóm**: `[{cot, cap}]`. |
+| `has_more` | Còn trang sau. |
+| `con_tro` | Gửi lại ở lần sau để lấy trang kế; `null` khi hết. Nhóm đang dở ở cuối trang sẽ được nối tiếp ở trang sau mà **không** có dòng nhóm lặp: AHW nối dòng vào nhóm cuối. |
+| `tong` | Tổng số đơn khớp theo SharePoint (số tập hợp `ID`), hoặc `null` khi chưa biết (còn trang sau mà SharePoint không báo). Cột nhiều giá trị thì tổng không bằng tổng số đếm các nhóm. |
+| `ghi_chu` | Danh sách chữ tiếng Việt để hiện cho người dùng (chế độ xem không còn, tệp lưu hỏng…). |
+
+### `cot[]`
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `ten` | Tên trong (dùng trong `nhom`, `sap_xep`, `loc`). |
+| `ten_hien` | Tên hiển thị. |
+| `kieu` | Một trong `FieldKind` của AHW: `text`, `multiline`, `number`, `date`, `datetime`, `choice`, `multichoice`, `person`, `link`, `files`. Kiểu SharePoint không có ở đây (tra cứu, tính toán…) thì `text`. Cột Có/Không là `choice` với hai giá trị `Có`, `Không`. |
+| `nhieu` | `true` khi cột cho phép nhiều giá trị (`AllowMultipleValues`, hoặc loại `*Multi`). Cột `person` nhiều giá trị: `kieu: "person"`, `nhieu: true`. |
+| `lua_chon` | Chỉ `choice` và `multichoice`: `[{gia_tri, mau}]` theo thứ tự của danh sách; `mau` là màu `#RRGGBB` theo định dạng cột của SharePoint, không có thì màu trung tính. |
+| `mau_nguoi` | Chỉ `person`, nếu cột định dạng màu. |
+
+Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi cứng theo tên cột** (G14 nguyên tắc 2, 3).
+
+## Chế độ xem
+
+- Có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất) và **`Tiến độ`** = nhóm một cấp theo cột có **vai `han`** của nguồn (cột hạn hoàn thành của nguồn; không có tên cột nào ghi cứng). Nguồn chưa gán vai `han` thì chọn Tiến độ báo lỗi nêu vai thiếu.
+- Chế độ xem đã lưu = tên + `{nhom, sap_xep, loc}`, lưu **trên máy** theo danh sách (`che-do-xem.json` trong thư mục dữ liệu của plugin). Tệp này **tách** khỏi `views.json` của chế độ xem cũ. Tên không trùng (bỏ dấu, không phân biệt hoa thường) với `ALL`, `Tiến độ` và chế độ xem khác; 1 đến 80 ký tự.
+- Tệp lưu hỏng: tab báo trong `ghi_chu`, tệp giữ nguyên, không bị ghi đè.
+
+### Lệnh `teams-plugin tab che-do-xem-luu [nguon]`
+
+```json
+{ "inputs": { "nguon": "Đơn hàng" }, "thao_tac": "luu", "ten": "Việc gấp",
+  "truy_van": { "nhom": [], "sap_xep": null, "loc": { "TT": ["A"] } } }
+```
+
+`thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`). Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` và `Tiến độ` không đổi tên, không xóa. Bộ ba của `luu` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
+
+## Giới hạn đã biết
+
+- Ô trống xếp **đầu** khi sắp xếp tăng dần (SharePoint làm vậy); spec G14 điều 6.3 muốn xuống cuối. Chưa xử lý, ghi ở `quyet-dinh.md`.
+- Chưa nhận `tag`, `ids` (B5, B6).
+- Màu dòng lấy từ định dạng của chế độ xem mặc định của SharePoint; cột nào định dạng cần mà không nằm trong `cot_hien` thì không có giá trị khi tính màu.
+- Sắp xếp theo cột chưa lập chỉ mục trên danh sách quá 5000 đơn có thể bị SharePoint từ chối; thông báo của Microsoft được chuyển nguyên văn.
