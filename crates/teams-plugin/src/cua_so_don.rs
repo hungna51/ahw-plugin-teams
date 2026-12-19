@@ -1,0 +1,425 @@
+//! The order window (G16, `docs/hop-dong-cua-so-don.md`): `teams-plugin tab cua-so-don <lenh>
+//! [nguon [tai_khoan]]`, one JSON object on stdin, one JSON object on stdout. The commands read
+//! one order for the form, handle its attachments, save changed fields, and run its chat.
+
+use crate::form_don::{VaoForm, dung_form, mo_ta_du_phong};
+use crate::hanh_dong::tin_json;
+use crate::tab_bang_don::dinh_nghia;
+use crate::tab_chi_tiet::{mo_tep, tai_anh_cuc_bo};
+use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin};
+use crate::tab_xem::mo_client;
+use serde_json::{Map, Value, json};
+use std::path::Path;
+use teams_graph::bieu_mau::{bieu_mau_cua_list, co_quyen_sua, quen_bieu_mau};
+use teams_graph::chat::doc_hoi_thoai;
+use teams_graph::graph_client::{GraphClient, YeuCau};
+use teams_graph::models::{HoiThoai, TinNhan};
+use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::parse_graph::bo_dau;
+use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
+
+/// One file of an attachment or of a message: at most 25 MB (G16 items 18.6, 23.4).
+const TOI_DA_BYTE: u64 = 25 * 1024 * 1024;
+/// Files of one message (G16 item 23.4).
+const TOI_DA_TEP_TIN: usize = 10;
+/// Threads of one order (G16 item 21.1).
+const TOI_DA_CHUOI: usize = 2;
+/// The reactions Teams itself offers; the set `chat-cam-xuc` sets (M19 not checked for others).
+pub const BO_CAM_XUC: [&str; 6] = ["like", "heart", "laugh", "surprised", "sad", "angry"];
+/// The order column that holds the thread ids, unless the setting `cot_chuoi` names others.
+const COT_CHUOI: &str = "teamsConversationMetadata";
+
+type Kq<T> = Result<T, String>;
+
+fn chu<'a>(o: &'a Map<String, Value>, k: &str) -> &'a str {
+    o.get(k).and_then(Value::as_str).map_or("", str::trim)
+}
+
+fn can(o: &Map<String, Value>, k: &str) -> Kq<String> {
+    match o.get(k) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
+        Some(Value::Number(n)) => Ok(n.to_string()),
+        _ => Err(format!("Thiếu tham số `{k}`")),
+    }
+}
+
+fn ds_chu(o: &Map<String, Value>, k: &str) -> Vec<String> {
+    match o.get(k) {
+        Some(Value::String(s)) if !s.trim().is_empty() => vec![s.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The columns that hold the thread ids: the setting, else the Teams column.
+fn cot_chuoi() -> Vec<String> {
+    let ds: Vec<String> = std::env::var("AHW_SETTING_COT_CHUOI")
+        .unwrap_or_default()
+        .split([',', ';'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if ds.is_empty() {
+        vec![COT_CHUOI.into()]
+    } else {
+        ds
+    }
+}
+
+/// The threads of an order (at most 2), read from the raw fields of the item.
+async fn chuoi_cua_don(gc: &GraphClient, n: &Nguon, don: &str) -> Kq<Vec<(String, HoiThoai)>> {
+    let url = format!(
+        "/sites/{}/lists/{}/items/{}?$expand=fields",
+        n.site_id,
+        n.list_id,
+        urlencoding::encode(don)
+    );
+    let js = gc.get_json(YeuCau::get(&url)).await.map_err(|e| e.msg())?;
+    let v: Value = serde_json::from_str(&js).map_err(|e| e.to_string())?;
+    let mut ket: Vec<(String, HoiThoai)> = Vec::new();
+    let Some(f) = v["fields"].as_object() else {
+        return Ok(ket);
+    };
+    for ten in cot_chuoi() {
+        let mut khoa: Vec<&String> = f.keys().filter(|k| k.starts_with(ten.as_str())).collect();
+        khoa.sort();
+        for k in khoa {
+            for h in doc_hoi_thoai(f[k].as_str().unwrap_or("")) {
+                if !ket.iter().any(|(_, x)| x.conv_id == h.conv_id) {
+                    ket.push((k.clone(), h));
+                }
+            }
+        }
+    }
+    ket.truncate(TOI_DA_CHUOI);
+    Ok(ket)
+}
+
+/// The thread named by `chuoi` (a conversation id), else the first.
+fn chon_chuoi<'a>(
+    ds: &'a [(String, HoiThoai)],
+    o: &Map<String, Value>,
+) -> Kq<&'a (String, HoiThoai)> {
+    match chu(o, "chuoi") {
+        "" => ds
+            .first()
+            .ok_or_else(|| "Đơn chưa có chuỗi trò chuyện.".to_string()),
+        id => ds
+            .iter()
+            .find(|(_, h)| h.conv_id == id)
+            .ok_or_else(|| format!("Đơn không có chuỗi `{id}`.")),
+    }
+}
+
+/// Names that `<at>` tags mention in a message, in order.
+fn nguoi_nhac(html: &str) -> Vec<String> {
+    html.split("<at")
+        .skip(1)
+        .filter_map(|p| {
+            p.split_once('>')?
+                .1
+                .split_once("</at>")
+                .map(|(t, _)| t.trim().to_string())
+        })
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn json_tin(t: &TinNhan, toi: &str, anh: Vec<String>) -> Value {
+    let mut o = tin_json(t);
+    o["anh"] = json!(anh);
+    o["nguoi_id"] = json!(t.nguoi_id);
+    o["la_toi"] = json!(!toi.is_empty() && t.nguoi_id == toi);
+    o["goc_id"] = json!(t.goc_id);
+    o["nhac"] = json!(nguoi_nhac(&t.html));
+    o["cam_xuc"] = json!(
+        t.cam_xuc
+            .iter()
+            .map(|c| {
+                json!({
+                    "loai": c.loai,
+                    "so": c.nguoi_id.len(),
+                    "cua_toi": !toi.is_empty() && c.nguoi_id.iter().any(|i| i == toi),
+                    "nguoi": c.nguoi,
+                })
+            })
+            .collect::<Vec<_>>()
+    );
+    o
+}
+
+/// The files at `duong`: each one's path, name and size. A missing file fails the whole call.
+fn xem_tep(duong: &[String]) -> Kq<Vec<(String, String, u64)>> {
+    duong
+        .iter()
+        .map(|d| {
+            let ten = Path::new(d)
+                .file_name()
+                .and_then(|t| t.to_str())
+                .ok_or_else(|| format!("Đường dẫn tệp không hợp lệ: {d}"))?;
+            let dai = std::fs::metadata(d)
+                .map_err(|e| format!("Không đọc được tệp `{d}`: {e}"))?
+                .len();
+            Ok((d.clone(), ten.to_string(), dai))
+        })
+        .collect()
+}
+
+fn qua_lon(ten: &str) -> String {
+    format!("{ten} lớn hơn 25 MB nên không đính kèm được")
+}
+
+async fn doc(gc: &GraphClient, n: &Nguon, don: &str) -> Kq<Value> {
+    let (cots, d) = gc.tai_mot_don(n, don).await.map_err(|e| e.msg())?;
+    let thanh_vien = gc.thanh_vien_kenh(n).await.map_err(|e| e.msg());
+    let mo_ta = bieu_mau_cua_list(gc, n)
+        .await
+        .unwrap_or_else(|_| mo_ta_du_phong(&cots));
+    let quyen = co_quyen_sua(gc, n, don).await.map_err(|e| e.msg());
+    let duoc_sua = quyen.as_ref().is_ok_and(|b| *b);
+    let form = dung_form(&VaoForm {
+        nguon: n,
+        tai_khoan: &gc.tai_khoan().nhan,
+        don: &d,
+        cots: &cots,
+        mo_ta: &mo_ta,
+        tep: None,
+        thanh_vien: &thanh_vien,
+        duoc_sua,
+    });
+    Ok(json!({
+        "lenh": "doc",
+        "nguon": n.ten,
+        "tai_khoan": gc.tai_khoan().nhan,
+        "don": { "id": d.id, "ma": d.title, "etag": d.etag, "url": d.web_url },
+        "form": { "groups": form["groups"] },
+        "cot": mo_ta.cot.iter().map(dinh_nghia).collect::<Vec<_>>(),
+        "quyen": { "sua": duoc_sua, "loi": quyen.err() },
+        "thanh_vien_loi": thanh_vien.err(),
+    }))
+}
+
+async fn luu(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Value>) -> Kq<Value> {
+    let cot = o
+        .get("cot")
+        .and_then(Value::as_object)
+        .filter(|c| !c.is_empty())
+        .ok_or("Không có ô nào đổi để lưu.")?;
+    if let Ok(false) = co_quyen_sua(gc, n, don).await {
+        return Err("Bạn không có quyền sửa đơn này.".into());
+    }
+    let mut ts = Map::new();
+    ts.insert("cot".into(), Value::Object(cot.clone()));
+    let ra = crate::ghi::luu_cot(gc, n, don, &ts)
+        .await
+        .map_err(|e| e.msg())?;
+    Ok(json!({ "lenh": "luu", "don": don, "da_sua": ra["da_sua"], "tai_khoan": ra["tai_khoan"] }))
+}
+
+async fn tep_ds(gc: &GraphClient, n: &Nguon, don: &str) -> Kq<Value> {
+    let mut tep = Vec::new();
+    for t in gc.tep_cua_don(n, don).await.map_err(|e| e.msg())? {
+        let (kich_thuoc, thoi_gian) = gc.thong_tin_tep(n, &t).await.map_err(|e| e.msg())?;
+        tep.push(json!({
+            "ten": t.ten, "kich_thuoc": kich_thuoc, "thoi_gian": thoi_gian, "duong_dan": t.duong_dan,
+        }));
+    }
+    Ok(json!({ "lenh": "tep-ds", "tep": tep }))
+}
+
+async fn tep_them(
+    gc: &GraphClient,
+    n: &Nguon,
+    don: &str,
+    tep: &[(String, String, u64)],
+) -> Kq<Value> {
+    let mut bo_qua = Vec::new();
+    let mut hop_le = Vec::new();
+    for t in tep {
+        match t.2 {
+            0 => bo_qua.push(json!({ "ten": t.1, "ly_do": format!("{} là tệp rỗng nên không đính kèm được", t.1) })),
+            d if d > TOI_DA_BYTE => bo_qua.push(json!({ "ten": t.1, "ly_do": qua_lon(&t.1) })),
+            _ => hop_le.push(t),
+        }
+    }
+    let mut da_dinh = Vec::new();
+    if !hop_le.is_empty() {
+        let mut ts = Map::new();
+        ts.insert(
+            "tep".into(),
+            json!(hop_le.iter().map(|t| &t.0).collect::<Vec<_>>()),
+        );
+        let ra = crate::ghi::dinh_tep(gc, n, don, &ts)
+            .await
+            .map_err(|e| e.msg())?;
+        for (t, ten) in hop_le
+            .iter()
+            .zip(ra["tep"].as_array().into_iter().flatten())
+        {
+            da_dinh.push(json!({ "ten": ten, "kich_thuoc": t.2 }));
+        }
+    }
+    Ok(json!({ "lenh": "tep-them", "da_dinh": da_dinh, "bo_qua": bo_qua }))
+}
+
+async fn tep_xoa(gc: &GraphClient, n: &Nguon, don: &str, ten: &str) -> Kq<Value> {
+    gc.xoa_tep_don(n, don, ten).await.map_err(|e| e.msg())?;
+    quen_bieu_mau(&n.list_id);
+    Ok(json!({ "lenh": "tep-xoa", "da_xoa": ten }))
+}
+
+async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<Value> {
+    let toi = gc.tai_khoan().id.clone();
+    let mut chuoi = Vec::new();
+    for (cot, h) in chuoi_cua_don(gc, n, don).await? {
+        let tin = gc.tai_chuoi_cua(n, &h).await.map_err(|e| e.msg())?;
+        let anh = tai_anh_cuc_bo(gc, n, thu_muc, don, &tin).await;
+        let tin: Vec<Value> = tin
+            .iter()
+            .enumerate()
+            .map(|(i, t)| json_tin(t, &toi, anh.get(i).cloned().unwrap_or_default()))
+            .collect();
+        chuoi.push(json!({ "id": h.conv_id, "kenh": h.channel_id, "cot": cot, "tin": tin }));
+    }
+    Ok(json!({
+        "lenh": "chat-doc",
+        "toi": { "id": toi, "ten": gc.tai_khoan().ten },
+        "bo_cam_xuc": BO_CAM_XUC,
+        "chuoi": chuoi,
+    }))
+}
+
+async fn chat_gui(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Value>) -> Kq<Value> {
+    let h = chuoi_cua_don(gc, n, don).await?;
+    let chon = match (chu(o, "chuoi"), h.is_empty()) {
+        ("", true) => None,
+        _ => Some(chon_chuoi(&h, o)?.1.clone()),
+    };
+    let mut ts = o.clone();
+    ts.remove("chuoi");
+    let ra = crate::ghi::gui_tin_vao(gc, n, don, &ts, chon)
+        .await
+        .map_err(|e| e.msg())?;
+    Ok(
+        json!({ "lenh": "chat-gui", "chuoi": ra["chuoi"], "tao_chuoi_moi": ra["tao_chuoi_moi"], "tai_khoan": ra["tai_khoan"], "canh_bao": ra["canh_bao"] }),
+    )
+}
+
+async fn chat_cam_xuc(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Value>) -> Kq<Value> {
+    let (loai, tin) = (can(o, "loai")?, can(o, "tin")?);
+    let bat = o.get("bat").and_then(Value::as_bool).unwrap_or(true);
+    if bat && !BO_CAM_XUC.contains(&loai.as_str()) {
+        return Err(format!(
+            "Biểu cảm `{loai}` chưa được hỗ trợ. Dùng một trong: {}",
+            BO_CAM_XUC.join(", ")
+        ));
+    }
+    let ds = chuoi_cua_don(gc, n, don).await?;
+    let (_, h) = chon_chuoi(&ds, o)?;
+    gc.dat_cam_xuc(n, h, &tin, &loai, bat)
+        .await
+        .map_err(|e| e.msg())?;
+    Ok(json!({ "lenh": "chat-cam-xuc", "tin": tin, "loai": loai, "bat": bat }))
+}
+
+async fn chat_thanh_vien(gc: &GraphClient, n: &Nguon, o: &Map<String, Value>) -> Kq<Value> {
+    let loc = bo_dau(chu(o, "loc"));
+    let toi_da = o
+        .get("toi_da")
+        .and_then(Value::as_u64)
+        .map_or(50, |x| x as usize);
+    let ds: Vec<Value> = gc
+        .thanh_vien_kenh(n)
+        .await
+        .map_err(|e| e.msg())?
+        .into_iter()
+        .filter(|t| bo_dau(&t.ten).contains(&loc))
+        .take(toi_da)
+        .map(|t| json!({ "ten": t.ten, "email": t.email, "id": t.id }))
+        .collect();
+    Ok(json!({ "lenh": "chat-thanh-vien", "thanh_vien": ds }))
+}
+
+pub fn chay(args: &[&str]) -> Kq<Value> {
+    let (lenh, con) = args
+        .split_first()
+        .ok_or("usage: teams-plugin tab cua-so-don <lenh> [nguon [tai_khoan]]")?;
+    const LENH: [&str; 10] = [
+        "doc",
+        "luu",
+        "tep-ds",
+        "tep-them",
+        "tep-xoa",
+        "tep-mo",
+        "chat-doc",
+        "chat-gui",
+        "chat-cam-xuc",
+        "chat-thanh-vien",
+    ];
+    if !LENH.contains(lenh) {
+        return Err(format!(
+            "Lệnh `{lenh}` không có. Lệnh hiện có: {}",
+            LENH.join(", ")
+        ));
+    }
+    let stdin = doc_stdin()?;
+    let o = stdin.as_object().cloned().unwrap_or_default();
+    // Everything that needs no network is checked first, so a wrong request sends nothing.
+    let don = if *lenh == "chat-thanh-vien" {
+        String::new()
+    } else {
+        can(&o, "don")?
+    };
+    let tep = if matches!(*lenh, "tep-them" | "chat-gui") {
+        let ds = xem_tep(&ds_chu(&o, "tep"))?;
+        match *lenh {
+            "tep-them" if ds.is_empty() => {
+                return Err("Thiếu tham số `tep`: đường dẫn các tệp".into());
+            }
+            "chat-gui" => {
+                if ds.len() > TOI_DA_TEP_TIN {
+                    return Err(format!("Mỗi tin gửi tối đa {TOI_DA_TEP_TIN} tệp."));
+                }
+                if let Some(t) = ds.iter().find(|t| t.2 > TOI_DA_BYTE) {
+                    return Err(qua_lon(&t.1));
+                }
+            }
+            _ => {}
+        }
+        ds
+    } else {
+        Vec::new()
+    };
+    let ten_tep = if matches!(*lenh, "tep-xoa") {
+        can(&o, "ten")?
+    } else {
+        String::new()
+    };
+
+    let thu_muc = thu_muc_du_lieu()?;
+    let so_nguon = SoNguon::doc(&thu_muc)?;
+    let so_tk = SoTaiKhoan::doc(&thu_muc)?;
+    let nguon = chon_nguon_tab(&so_nguon, chu(&o, "nguon"), con.first().copied())?;
+    let tk = chon_tai_khoan_tab(&so_tk, "", con.get(1).copied())?;
+    let (gc, rt) = mo_client(tk)?;
+    rt.block_on(async {
+        match *lenh {
+            "doc" => doc(&gc, nguon, &don).await,
+            "luu" => luu(&gc, nguon, &don, &o).await,
+            "tep-ds" => tep_ds(&gc, nguon, &don).await,
+            "tep-them" => tep_them(&gc, nguon, &don, &tep).await,
+            "tep-xoa" => tep_xoa(&gc, nguon, &don, &ten_tep).await,
+            "tep-mo" => {
+                let (tb, ten, dich) = mo_tep(&gc, nguon, &don, chu(&o, "duong_dan"), &thu_muc).await?;
+                Ok(json!({ "lenh": "tep-mo", "ten": ten, "duong_dan_may": dich.to_string_lossy(), "thong_bao": tb }))
+            }
+            "chat-doc" => chat_doc(&gc, nguon, &don, &thu_muc).await,
+            "chat-gui" => chat_gui(&gc, nguon, &don, &o).await,
+            "chat-cam-xuc" => chat_cam_xuc(&gc, nguon, &don, &o).await,
+            _ => chat_thanh_vien(&gc, nguon, &o).await,
+        }
+    })
+}
