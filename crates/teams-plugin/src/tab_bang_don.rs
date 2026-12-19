@@ -326,10 +326,12 @@ pub(crate) fn tra_loi(
         let mut tiep_hang = None;
         if let Some(ids) = hang {
             // The cursor of a ranked page is its offset: `?rank=N`.
-            let de = href
-                .strip_prefix("?rank=")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(0);
+            let de = match (vao.con_tro.is_some(), href.strip_prefix("?rank=")) {
+                (false, _) => 0,
+                (true, n) => n
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("`con_tro` không hợp lệ")?,
+            };
             let (d, t, n) = crate::tab_tim::xep_hang(trang.dong, ids, de, vao.lo);
             trang.dong = d;
             trang.tong = (de == 0).then_some(n);

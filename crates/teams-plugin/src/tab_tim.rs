@@ -2,7 +2,7 @@
 //! to the `ID In` query; while the store is missing or being built the search is a temporary
 //! `Contains` on SharePoint. Also starts the background sync (first build, tab open, old store).
 
-use crate::kho_nen::dong_bo_nen;
+use crate::kho_nen::{doc_loi, dong_bo_nen};
 use serde_json::{Value, json};
 use std::path::Path;
 use teams_graph::graph_client::GraphClient;
@@ -96,7 +96,7 @@ fn chu_y_tim_duoc(
     let ket = match rt.block_on(gc.doc_trang_xem(nguon, &xml, "")) {
         Ok(_) => true,
         // SharePoint refused the filter: remember it. Anything else (offline, sign-in) may pass.
-        Err(e) if e.msg().contains("400") => false,
+        Err(e) if e.msg().starts_with("Graph 400") => false,
         Err(_) => return false,
     };
     so.insert(khoa, json!(ket));
@@ -131,9 +131,9 @@ pub fn chuan_bi(
     let cu = kho::cu(cap_nhat.as_deref());
     if trang_dau {
         if dang_lap {
-            dong_bo_nen(nguon, tk, true);
+            dong_bo_nen(nguon, tk, true, false);
         } else if cu || tv["mo_tab"].as_bool() == Some(true) {
-            dong_bo_nen(nguon, tk, false);
+            dong_bo_nen(nguon, tk, false, false);
         }
     }
     if let Some(ids) = ids {
@@ -148,10 +148,13 @@ pub fn chuan_bi(
     };
     if !dang_lap && let Some(k) = kho.as_mut() {
         let r = k.tim(&chuoi, &nguoi, TIM_TOI_DA)?;
-        let info = json!({
+        let mut info = json!({
             "tong": r.tong, "bi_cat": r.bi_cat, "tam": false, "dang_lap": false,
             "cu": cu, "ids": r.ids,
         });
+        if let Some(l) = doc_loi(thu_muc, k.khoa()) {
+            info["loi_dong_bo"] = l;
+        }
         return Ok(Tim {
             them: if r.ids.is_empty() {
                 vec![]
@@ -171,9 +174,12 @@ pub fn chuan_bi(
         .get(&Vai::ChuY)
         .filter(|c| chu_y_tim_duoc(gc, rt, nguon, thu_muc, c));
     let dk = dk_tam(&chuoi, cot_chu_y.map(String::as_str));
-    let info = json!({
+    let mut info = json!({
         "tong": null, "bi_cat": false, "tam": true, "dang_lap": true, "cu": true,
     });
+    if let Some(l) = doc_loi(thu_muc, &kho::khoa(&nguon.list_id, &tk.nhan)) {
+        info["loi_dong_bo"] = l;
+    }
     Ok(Tim {
         rong: dk.is_none(),
         them: dk.into_iter().collect(),
