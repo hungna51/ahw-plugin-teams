@@ -604,7 +604,7 @@ pub fn viewxml_gia_tri_cot(cot: &str, cots: &[Cot]) -> Result<String, String> {
 }
 
 /// `(value, orders)` per group row of that query; `""` is the empty cell. Equal labels (SharePoint
-/// splits the groups of a multi-value column) are summed; at most `TOI_DA_GIA_TRI_COT` values.
+/// splits groups and repeats a group's count on its rows) keep the largest count; at most `TOI_DA_GIA_TRI_COT` values.
 pub fn doc_gia_tri_cot(rows: &[Value], cot: &str) -> Vec<(String, usize)> {
     let mut ra: Vec<(String, usize)> = Vec::new();
     for r in rows {
@@ -614,9 +614,12 @@ pub fn doc_gia_tri_cot(rows: &[Value], cot: &str) -> Vec<(String, usize)> {
         } else {
             hien.to_string()
         };
-        let dem = dem_nhom(r, cot, 0).unwrap_or(1);
+        // A row with no group size is not a group (a footer, say).
+        let Some(dem) = dem_nhom(r, cot, 0) else {
+            continue;
+        };
         match ra.iter_mut().find(|(n, _)| *n == nhan) {
-            Some(x) => x.1 += dem,
+            Some(x) => x.1 = x.1.max(dem),
             None => ra.push((nhan, dem)),
         }
     }
@@ -1090,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn value_suggestions_come_from_one_collapsed_group_by_and_sum_split_groups() {
+    fn value_suggestions_come_from_one_collapsed_group_by_and_keep_the_largest_count_of_a_label() {
         let x = viewxml_gia_tri_cot("NL", &cots()).unwrap();
         assert!(x.contains(
             "<GroupBy Collapse=\"TRUE\" GroupLimit=\"200\"><FieldRef Name=\"NL\"/></GroupBy>"
@@ -1103,7 +1106,7 @@ mod tests {
         ];
         assert_eq!(
             doc_gia_tri_cot(&rows, "NL"),
-            [("An".to_string(), 4), (String::new(), 2)]
+            [("An".to_string(), 3), (String::new(), 2)]
         );
     }
 }
