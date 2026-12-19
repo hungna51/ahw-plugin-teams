@@ -166,6 +166,9 @@ pub async fn luu_cot(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Va
             .iter()
             .find(|c| &c.ten == ten)
             .ok_or_else(|| loi(format!("Cột `{ten}` không có hoặc không sửa được")))?;
+        if !c.sua_duoc() {
+            return Err(loi(format!("Cột `{ten}` không sửa trực tiếp được")));
+        }
         let moi = gia_tri(gc, n, c, v, &mut thanh_vien).await?;
         if let Some(sai) = kiem_tra(c, &moi) {
             return Err(loi(sai));
@@ -198,7 +201,20 @@ pub async fn dinh_tep(
     let mut da_dinh = Vec::new();
     for (ten, noi_dung) in tep {
         let ten = ten_tep_khong_trung(&ten, &da_co);
-        let t = gc.them_tep_don(n, don, &ten, &noi_dung).await?;
+        let t = gc
+            .them_tep_don(n, don, &ten, &noi_dung)
+            .await
+            .map_err(|e| {
+                if da_dinh.is_empty() {
+                    e
+                } else {
+                    loi(format!(
+                        "{} (đã đính trước đó: {})",
+                        e.msg(),
+                        da_dinh.join(", ")
+                    ))
+                }
+            })?;
         da_co.push(t.ten.clone());
         da_dinh.push(t.ten);
     }
@@ -260,10 +276,17 @@ async fn tao_chuoi(
 }
 
 /// Writes the new thread into the order's conversation column, so the next read finds it.
-async fn ghi_chuoi_vao_don(gc: &GraphClient, n: &Nguon, d: &DonTeams, chuoi: &str) -> Kq<()> {
-    let cot = match d.hoi_thoai_cot.is_empty() {
-        false => d.hoi_thoai_cot.clone(),
-        true => gc
+async fn ghi_chuoi_vao_don(
+    gc: &GraphClient,
+    n: &Nguon,
+    d: &DonTeams,
+    chuoi: &str,
+    cot_moi: Option<&str>,
+) -> Kq<()> {
+    let cot = match (cot_moi, d.hoi_thoai_cot.is_empty()) {
+        (Some(c), _) => c.to_string(),
+        (None, false) => d.hoi_thoai_cot.clone(),
+        (None, true) => gc
             .cot_hoi_thoai(n)
             .await?
             .ok_or_else(|| loi("danh sách không có cột hội thoại"))?,
@@ -275,7 +298,12 @@ async fn ghi_chuoi_vao_don(gc: &GraphClient, n: &Nguon, d: &DonTeams, chuoi: &st
     };
     let mut d = d.clone();
     for lan in 0..2 {
-        let body = json!({ cot.as_str(): them_hoi_thoai(&d.hoi_thoai_meta, &h) }).to_string();
+        let cu = if cot_moi.is_some() {
+            ""
+        } else {
+            d.hoi_thoai_meta.as_str()
+        };
+        let body = json!({ cot.as_str(): them_hoi_thoai(cu, &h) }).to_string();
         match gc.sua_don(n, &d.id, &d.etag, &body).await {
             Err(LoiTeams::DonDaDoi(_)) if lan == 0 => d = gc.tai_mot_don(n, &d.id).await?.1,
             khac => return khac,
@@ -324,7 +352,12 @@ pub async fn gui_tin_vao(
         }
     }
 
-    let chuoi_cu = chuoi.or_else(|| doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next());
+    // The order window lists the threads itself (by its setting): no second guess here.
+    let chuoi_cu = chuoi.or_else(|| {
+        (!ts.contains_key("_cua_so"))
+            .then(|| doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next())
+            .flatten()
+    });
     let kenh = chuoi_cu
         .as_ref()
         .map_or(n.kenh_id.as_str(), |h| h.channel_id.as_str());
@@ -351,7 +384,7 @@ pub async fn gui_tin_vao(
         None => {
             let chuoi = tao_chuoi(gc, n, &d, &noi_dung, &tags, &tep).await?;
             // The message is already out: failing to record the thread is a warning, not an error.
-            if let Err(e) = ghi_chuoi_vao_don(gc, n, &d, &chuoi).await {
+            if let Err(e) = ghi_chuoi_vao_don(gc, n, &d, &chuoi, chu(ts, "cot_chuoi_moi")).await {
                 ra["canh_bao"] =
                     json!(format!("Đã gửi tin nhưng chưa ghi được chuỗi vào đơn: {e}"));
             }
