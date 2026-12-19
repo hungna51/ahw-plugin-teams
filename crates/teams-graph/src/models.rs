@@ -155,6 +155,20 @@ pub struct TinNhan {
     pub html: String,
     pub goc_id: String,
     pub la_tin_nguoi: bool,
+    /// Entra id of the sender (empty for an app or a system message).
+    #[serde(default)]
+    pub nguoi_id: String,
+    #[serde(default)]
+    pub cam_xuc: Vec<CamXuc>,
+}
+
+/// The reactions of one kind on a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CamXuc {
+    /// `like`, `heart`... or a unicode emoji, as Graph names it.
+    pub loai: String,
+    pub nguoi_id: Vec<String>,
+    pub nguoi: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

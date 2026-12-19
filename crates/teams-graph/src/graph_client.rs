@@ -28,6 +28,10 @@ pub struct YeuCau<'a> {
     pub bytes: Option<&'a [u8]>,
     pub if_match: Option<&'a str>,
     pub accept: Option<&'a str>,
+    /// `Content-Range` of one chunk of an upload session.
+    pub content_range: Option<&'a str>,
+    /// An upload-session URL carries its own authorization: no `Authorization` header.
+    pub khong_token: bool,
 }
 
 impl<'a> YeuCau<'a> {
@@ -40,6 +44,8 @@ impl<'a> YeuCau<'a> {
             bytes: None,
             if_match: None,
             accept: None,
+            content_range: None,
+            khong_token: false,
         }
     }
 
@@ -217,12 +223,14 @@ impl GraphClient {
         };
         let mut lan = 0;
         let res = loop {
-            let dung_lai = self.token.lock().unwrap().contains_key(yc.scope);
-            let token = self.lay_access(yc.scope).await?;
-            let mut req = self
-                .http
-                .request(yc.method.clone(), &url)
-                .bearer_auth(token);
+            let dung_lai = !yc.khong_token && self.token.lock().unwrap().contains_key(yc.scope);
+            let mut req = self.http.request(yc.method.clone(), &url);
+            if !yc.khong_token {
+                req = req.bearer_auth(self.lay_access(yc.scope).await?);
+            }
+            if let Some(cr) = yc.content_range {
+                req = req.header("Content-Range", cr);
+            }
             if let Some(acc) = yc.accept {
                 req = req.header("Accept", acc);
             }

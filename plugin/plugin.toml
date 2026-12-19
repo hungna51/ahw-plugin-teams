@@ -34,6 +34,12 @@ kind = "text"
 description = "Các trạng thái coi là đã xong, ngăn cách bằng dấu , hoặc ;. Đơn có trạng thái này không bị tính là quá hạn. Bỏ trống thì dùng: Đã hoàn thành, Đã nhập giá."
 
 [[setting]]
+key = "cot_chuoi"
+label = "Cột chuỗi trò chuyện"
+kind = "text"
+description = "Tên trong của các cột đơn giữ mã chuỗi Teams, ngăn cách bằng dấu , hoặc ;. Cửa sổ đơn đọc tối đa 2 chuỗi từ các cột này. Bỏ trống thì dùng cột teamsConversationMetadata."
+
+[[setting]]
 key = "thu_muc_tai"
 label = "Thư mục tải tệp"
 kind = "dir"

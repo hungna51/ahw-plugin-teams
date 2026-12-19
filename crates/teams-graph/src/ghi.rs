@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 const NOMETADATA: &str = "application/json;odata=nometadata";
+/// A file above this goes through an upload session (Graph's simple upload is for up to 4 MB).
+const NGUONG_PHIEN: usize = 4 * 1024 * 1024;
+/// Chunk of an upload session: a multiple of 320 KiB, as Graph asks.
+const MANH_PHIEN: usize = 10 * 320 * 1024;
 
 fn loi(s: impl Into<String>) -> LoiTeams {
     LoiTeams::ThongThuong(s.into())
@@ -199,6 +203,10 @@ impl GraphClient {
         {
             return Ok(ra(&o));
         }
+        if noi_dung.len() > NGUONG_PHIEN {
+            let url = format!("/drives/{drive}/items/{muc}:/{duong}:/createUploadSession");
+            return Ok(ra(&self.tai_len_theo_phien(&url, noi_dung).await?));
+        }
         let url = format!(
             "/drives/{drive}/items/{muc}:/{duong}:/content?@microsoft.graph.conflictBehavior=rename"
         );
@@ -210,6 +218,89 @@ impl GraphClient {
             )
             .await?;
         Ok(ra(&doc(&js)?))
+    }
+
+    /// Uploads a file larger than 4 MB through an upload session (Graph resumable upload).
+    /// Returns the drive item the last chunk answers with.
+    async fn tai_len_theo_phien(
+        &self,
+        url_phien: &str,
+        noi_dung: &[u8],
+    ) -> Result<Value, LoiTeams> {
+        let body = json!({ "item": { "@microsoft.graph.conflictBehavior": "rename" } }).to_string();
+        let phien = doc(&self
+            .get_json(YeuCau::post(url_phien, &body).scope(SCOPE_GHI))
+            .await?)?;
+        let url_tai = phien["uploadUrl"]
+            .as_str()
+            .ok_or_else(|| loi("Graph không trả địa chỉ phiên tải lên."))?;
+        let tong = noi_dung.len();
+        let mut tu = 0;
+        while tu < tong {
+            let den = (tu + MANH_PHIEN).min(tong);
+            let cr = format!("bytes {tu}-{}/{tong}", den - 1);
+            let res = self
+                .gui(YeuCau {
+                    content_range: Some(&cr),
+                    khong_token: true,
+                    ..YeuCau::moi(Method::PUT, url_tai).bytes(&noi_dung[tu..den])
+                })
+                .await?;
+            tu = den;
+            if tu == tong {
+                let js = res.text().await.map_err(|e| loi(e.to_string()))?;
+                return doc(&js);
+            }
+        }
+        Err(loi("Không có dữ liệu để tải lên."))
+    }
+
+    /// Deletes one attachment of an order by its name.
+    pub async fn xoa_tep_don(&self, n: &Nguon, id: &str, ten: &str) -> Result<(), LoiTeams> {
+        let (scope, web) = web_ghi(&n.list_url)?;
+        let url = format!(
+            "{web}/_api/web/lists(guid'{}')/items({})/AttachmentFiles/getByFileName('{}')",
+            n.list_id,
+            urlencoding::encode(id),
+            urlencoding::encode(&ten.replace('\'', "''"))
+        );
+        self.gui(
+            YeuCau::moi(Method::DELETE, &url)
+                .scope(&scope)
+                .accept(NOMETADATA),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Sets (`bat`) or removes the account's reaction `loai` on a message of a thread.
+    pub async fn dat_cam_xuc(
+        &self,
+        n: &Nguon,
+        h: &HoiThoai,
+        tin_id: &str,
+        loai: &str,
+        bat: bool,
+    ) -> Result<(), LoiTeams> {
+        let goc = format!(
+            "/teams/{}/channels/{}/messages/{}",
+            n.nhom_id,
+            urlencoding::encode(&h.channel_id),
+            urlencoding::encode(&h.conv_id)
+        );
+        let tin = if tin_id == h.conv_id {
+            goc
+        } else {
+            format!("{goc}/replies/{}", urlencoding::encode(tin_id))
+        };
+        let url = format!(
+            "{tin}/{}",
+            if bat { "setReaction" } else { "unsetReaction" }
+        );
+        let body = json!({ "reactionType": loai }).to_string();
+        self.gui(YeuCau::post(&url, &body).scope(SCOPE_CHAT_GUI))
+            .await
+            .map(|_| ())
     }
 
     pub async fn dang_tra_loi(&self, n: &Nguon, h: &HoiThoai, body: &str) -> Result<(), LoiTeams> {
