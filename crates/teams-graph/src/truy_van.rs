@@ -113,22 +113,11 @@ impl BoBa {
                 if nhom.iter().any(|x| x == c) {
                     return Err(format!("Nhóm: cột `{c}` bị chọn hai lần"));
                 }
-                let cot = tim(cots, c, "Nhóm")?;
-                if nhieu_gt(cot) {
-                    if !nhom.is_empty() {
-                        return Err(format!(
-                            "Nhóm: cột nhiều giá trị `{c}` chỉ nhóm được ở cấp 1"
-                        ));
-                    }
-                    if !matches!(cot.kieu.as_str(), "choice" | "multichoice") {
-                        return Err(format!(
-                            "Nhóm: chưa nhóm được theo cột nhiều giá trị `{c}` (cột người hoặc chữ không có danh sách giá trị)"
-                        ));
-                    }
-                }
+                tim(cots, c, "Nhóm")?;
                 nhom.push(c.to_string());
             }
             self.nhom = nhom;
+            self.kiem_nhom(cots)?;
         }
         if let Some(s) = v.get("sap_xep") {
             self.sap_xep = match s {
@@ -211,6 +200,31 @@ impl BoBa {
                 ));
             }
             self.loc = loc;
+        }
+        Ok(())
+    }
+
+    /// Checks the grouping: a multi-value column only leads, and only when it lists its values
+    /// (one query per value needs them). Also run on views that did not come through `ghi_de`.
+    pub fn kiem_nhom(&self, cots: &[Cot]) -> Result<(), String> {
+        for (i, c) in self.nhom.iter().enumerate() {
+            let cot = tim(cots, c, "Nhóm")?;
+            if !nhieu_gt(cot) {
+                continue;
+            }
+            if i > 0 {
+                return Err(format!(
+                    "Nhóm: cột nhiều giá trị `{c}` chỉ nhóm được ở cấp 1"
+                ));
+            }
+            if !matches!(cot.kieu.as_str(), "choice" | "multichoice") {
+                return Err(format!(
+                    "Nhóm: chưa nhóm được theo cột nhiều giá trị `{c}` (cột người hoặc chữ không có danh sách giá trị)"
+                ));
+            }
+            if gia_tri_lua_chon(cot).is_empty() {
+                return Err(format!("Nhóm: cột `{c}` chưa có danh sách giá trị"));
+            }
         }
         Ok(())
     }
@@ -627,9 +641,10 @@ pub fn doc_gia_tri_cot(rows: &[Value], cot: &str) -> Vec<(String, usize)> {
     ra
 }
 
-/// Where a multi-value grouping goes on: the group, SharePoint's `NextHref` inside it (`""` at its
-/// start) and the labels of the deeper level the page ended in.
-pub type ViTri = (usize, String, Vec<String>);
+/// Where a multi-value grouping goes on: the group, the `NextHref` of the page being read inside
+/// it (`""` for its first), the labels of the deeper level the page ended in, and how many rows of
+/// that page are already shown.
+pub type ViTri = (usize, String, Vec<String>, usize);
 
 /// Rows, items and where the next page goes on.
 pub type PhanNhieu = (Vec<Value>, Vec<Muc>, Option<ViTri>);
@@ -637,7 +652,9 @@ pub type PhanNhieu = (Vec<Value>, Vec<Muc>, Option<ViTri>);
 /// One page of a level-1 grouping by a multi-value column. SharePoint cuts the groups of such a
 /// column into fragments and lists each order once, so every value gets its own query: an order sits
 /// in the group of each of its values. `gia_tri` are the group values (`""` last, the empty
-/// group); `lay(group, href, limit)` runs that group's query; `nhom2` are the deeper levels.
+/// group); `lay(group, href, limit)` runs that group's query. Every query asks for `lo` rows (a
+/// `NextHref` is never replayed with another `RowLimit`); rows past the page stay out through the
+/// position in `ViTri`. `nhom2` are the deeper levels.
 pub fn xep_trang_nhieu(
     gia_tri: &[String],
     nhom2: &[String],
@@ -645,25 +662,27 @@ pub fn xep_trang_nhieu(
     bat_dau: ViTri,
     mut lay: impl FnMut(usize, &str, usize) -> Result<Trang, String>,
 ) -> Result<PhanNhieu, String> {
-    let (mut gi, mut href, mut truoc) = bat_dau;
+    let (mut gi, mut href, mut truoc, mut bo) = bat_dau;
     let (mut dong, mut muc, mut tiep): (Vec<Value>, Vec<Muc>, Option<ViTri>) =
         (vec![], vec![], None);
     while gi < gia_tri.len() && dong.len() < lo {
-        let t = lay(gi, &href, lo - dong.len())?;
-        if !t.dong.is_empty() {
+        let t = lay(gi, &href, lo)?;
+        let lay_n = (lo - dong.len()).min(t.dong.len().saturating_sub(bo));
+        if lay_n > 0 {
             let nhan = if gia_tri[gi].is_empty() {
                 "(Trống)".to_string()
             } else {
                 gia_tri[gi].clone()
             };
-            if href.is_empty() {
+            if href.is_empty() && bo == 0 {
                 muc.push(Muc::Nhom {
                     label: nhan.clone(),
                     count: t.tong.unwrap_or(t.dong.len()),
                     level: 1,
                 });
             }
-            let (m, cuoi) = xep_muc(&t.dong, nhom2, &truoc);
+            let rows = t.dong[bo..bo + lay_n].to_vec();
+            let (m, cuoi) = xep_muc(&rows, nhom2, &truoc);
             let goc = dong.len();
             muc.extend(m.into_iter().map(|x| match x {
                 Muc::Nhom {
@@ -683,16 +702,25 @@ pub fn xep_trang_nhieu(
                     }
                 }
             }));
-            dong.extend(t.dong);
+            dong.extend(rows);
+            if bo + lay_n < t.dong.len() {
+                tiep = Some((gi, href.clone(), cuoi, bo + lay_n));
+                break;
+            }
             if let Some(h) = t.tiep {
-                tiep = Some((gi, h, cuoi));
+                tiep = Some((gi, h, cuoi, 0));
                 break;
             }
         }
-        (gi, href, truoc) = (gi + 1, String::new(), vec![]);
+        (gi, href, truoc, bo) = (gi + 1, String::new(), vec![], 0);
     }
-    if tiep.is_none() && gi < gia_tri.len() {
-        tiep = Some((gi, String::new(), vec![]));
+    // The page is full: another page exists only if a group left has an order.
+    while tiep.is_none() && gi < gia_tri.len() {
+        if lay(gi, "", 1)?.dong.is_empty() {
+            gi += 1;
+        } else {
+            tiep = Some((gi, String::new(), vec![], 0));
+        }
     }
     Ok((dong, muc, tiep))
 }
@@ -719,7 +747,10 @@ mod tests {
     fn cots() -> Vec<Cot> {
         vec![
             cot("TT", "choice", false),
-            cot("LOAI", "multichoice", true),
+            Cot {
+                gia_tri: vec!["k".into()],
+                ..cot("LOAI", "multichoice", true)
+            },
             cot("HAN", "date", false),
             cot("NL", "person", true),
             cot("Title", "text", false),
@@ -1006,28 +1037,32 @@ mod tests {
         assert_eq!(m.len(), 1);
     }
 
-    #[test]
-    fn a_multi_value_column_is_one_query_per_value_and_an_order_sits_in_each_group() {
-        let gt: Vec<String> = ["A", "B", ""].map(String::from).to_vec();
-        let ds = |ids: &[&str], tiep: Option<&str>, tong: usize| Trang {
+    fn ds(ids: &[&str], tiep: Option<&str>, tong: usize) -> Trang {
+        Trang {
             dong: ids.iter().map(|i| json!({"ID": i})).collect(),
             tiep: tiep.map(String::from),
             tong: Some(tong),
-        };
+        }
+    }
+
+    #[test]
+    fn a_multi_value_column_is_one_query_per_value_and_an_order_sits_in_each_group() {
+        let gt: Vec<String> = ["A", "B", ""].map(String::from).to_vec();
         let mut goi = vec![];
         let (dong, muc, tiep) =
-            xep_trang_nhieu(&gt, &[], 4, (0, String::new(), vec![]), |g, h, lo| {
+            xep_trang_nhieu(&gt, &[], 3, (0, String::new(), vec![], 0), |g, h, lo| {
                 goi.push((g, h.to_string(), lo));
                 Ok(match g {
                     0 => ds(&["1", "2"], None, 2),
-                    1 => ds(&["1", "3"], Some("?p=1"), 4),
+                    1 => ds(&["1", "3"], None, 2),
                     _ => unreachable!(),
                 })
             })
             .unwrap();
-        // Order 1 is in A and in B; the page stops at 4 rows inside B.
-        assert_eq!(goi, [(0, String::new(), 4), (1, String::new(), 2)]);
-        assert_eq!(dong.len(), 4);
+        // Order 1 is in A and in B; every query asks for the full page and the page stops after
+        // the first row of B, whose second row stays out through the position.
+        assert_eq!(goi, [(0, String::new(), 3), (1, String::new(), 3)]);
+        assert_eq!(dong.len(), 3);
         assert_eq!(
             muc[0],
             Muc::Nhom {
@@ -1043,12 +1078,12 @@ mod tests {
                 nhom: vec!["B".into()]
             }
         );
-        assert_eq!(tiep, Some((1, "?p=1".to_string(), vec![])));
+        assert_eq!(tiep, Some((1, String::new(), vec![], 1)));
         // The next page resumes inside B with no second header, then the empty group.
         let (dong, muc, tiep) =
-            xep_trang_nhieu(&gt, &[], 5, (1, "?p=1".into(), vec![]), |g, h, _| {
+            xep_trang_nhieu(&gt, &[], 5, (1, String::new(), vec![], 1), |g, h, _| {
                 Ok(match (g, h) {
-                    (1, "?p=1") => ds(&["4"], None, 4),
+                    (1, "") => ds(&["1", "3"], None, 2),
                     (2, "") => ds(&["9"], None, 1),
                     _ => unreachable!(),
                 })
@@ -1068,9 +1103,26 @@ mod tests {
     }
 
     #[test]
+    fn a_full_page_has_a_next_one_only_when_a_group_left_has_an_order() {
+        let gt: Vec<String> = ["A", "B", ""].map(String::from).to_vec();
+        let tay = |co_b: bool| {
+            xep_trang_nhieu(&gt, &[], 1, (0, String::new(), vec![], 0), |g, _, _| {
+                Ok(match g {
+                    0 => ds(&["1"], None, 1),
+                    1 if co_b => ds(&["2"], None, 1),
+                    _ => ds(&[], None, 0),
+                })
+            })
+            .unwrap()
+            .2
+        };
+        assert_eq!(tay(false), None);
+        assert_eq!(tay(true), Some((1, String::new(), vec![], 0)));
+    }
+
+    #[test]
     fn grouping_by_a_multi_value_column_runs_a_filtered_query_and_refuses_the_other_cases() {
-        let mut c = cots();
-        c[1].lua_chon = vec![];
+        let c = cots();
         let b = ba(json!({"nhom": [{"cot": "LOAI"}, {"cot": "TT"}], "loc": {"TT": ["A"]}}));
         let x = viewxml_nhom(&b, &["Title".into()], &c, &ctx(&[]), 7, "k").unwrap();
         assert!(!x.contains("<FieldRef Name=\"LOAI\" Ascending"), "{x}");
@@ -1090,6 +1142,26 @@ mod tests {
             .ghi_de(&json!({"nhom": [{"cot": "NL"}]}), &cots())
             .unwrap_err();
         assert!(e.contains("nhiều giá trị `NL`"), "{e}");
+    }
+
+    #[test]
+    fn kiem_nhom_refuses_what_a_saved_view_or_a_built_in_one_may_carry() {
+        // A triple that did not go through `ghi_de` (a saved view, Tiến độ) is checked too.
+        let b = |c: &str| BoBa {
+            nhom: vec![c.into()],
+            ..BoBa::default()
+        };
+        assert!(b("LOAI").kiem_nhom(&cots()).is_ok());
+        assert!(
+            b("NL")
+                .kiem_nhom(&cots())
+                .unwrap_err()
+                .contains("nhiều giá trị `NL`")
+        );
+        let mut trong = cots();
+        trong[1].gia_tri.clear();
+        let e = b("LOAI").kiem_nhom(&trong).unwrap_err();
+        assert!(e.contains("cột `LOAI` chưa có danh sách giá trị"), "{e}");
     }
 
     #[test]

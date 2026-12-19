@@ -17,7 +17,7 @@ use teams_graph::graph_client::GraphClient;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
 use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
 use teams_graph::truy_van::{
-    BoBa, CtxXml, LO_MAC_DINH, LO_TOI_DA, Muc, TRANG_THAI_XONG, Trang, dau_van_tay,
+    BoBa, CtxXml, LO_MAC_DINH, LO_TOI_DA, Muc, TRANG_THAI_XONG, Trang, ViTri, dau_van_tay,
     doc_gia_tri_cot, gia_tri_lua_chon, kiem_con_tro, nhieu_gt, viewxml, viewxml_gia_tri_cot,
     viewxml_nhom, xep_muc, xep_trang_nhieu,
 };
@@ -89,12 +89,13 @@ fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
 
 /// The cursor: where SharePoint goes on, the groups the page ended in, and the fingerprint of
 /// the query it belongs to.
-fn ma_hoa_con_tro(gi: usize, href: &str, nhom: &[String], dau: &str) -> String {
-    json!({"i": gi, "h": href, "g": nhom, "x": dau}).to_string()
+fn ma_hoa_con_tro(vt: &ViTri, dau: &str) -> String {
+    let (gi, href, nhom, bo) = vt;
+    json!({"i": gi, "h": href, "g": nhom, "s": bo, "x": dau}).to_string()
 }
 
 /// Group index (multi-value grouping, else 0), `NextHref`, labels, fingerprint.
-type ConTro = (usize, String, Vec<String>, String);
+type ConTro = (ViTri, String);
 
 fn giai_con_tro(s: &str) -> Result<ConTro, String> {
     let loi = || "`con_tro` không hợp lệ".to_string();
@@ -109,7 +110,8 @@ fn giai_con_tro(s: &str) -> Result<ConTro, String> {
         .collect::<Result<_, _>>()?;
     let x = v["x"].as_str().ok_or_else(loi)?;
     let i = v["i"].as_u64().unwrap_or(0) as usize;
-    Ok((i, h.to_string(), g, x.to_string()))
+    let s = v["s"].as_u64().unwrap_or(0) as usize;
+    Ok(((i, h.to_string(), g, s), x.to_string()))
 }
 
 /// The statuses that mean done: the plugin setting `trang_thai_xong` (names split at `,` or
@@ -166,7 +168,7 @@ fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, Strin
     }
     let mut ghi_chu = Vec::new();
     let ten = tv["che_do_xem"].as_str().unwrap_or(ALL);
-    let (che_do, mut ba) = if ten == ALL {
+    let (mut che_do, mut ba) = if ten == ALL {
         (ALL.to_string(), BoBa::default())
     } else if ten == TIEN_DO {
         (TIEN_DO.to_string(), tien_do(n)?)
@@ -184,6 +186,14 @@ fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, Strin
         ghi_chu.push(format!("Không còn chế độ xem `{ten}`, đang hiện ALL."));
         (ALL.to_string(), BoBa::default())
     };
+    ba.ghi_de(tv, cots)?;
+    // A saved view or Tiến độ may group by a column that cannot be grouped now.
+    if let Err(e) = ba.kiem_nhom(cots) {
+        ghi_chu.push(format!(
+            "Chế độ xem `{che_do}` không dùng được ({e}), đang hiện ALL."
+        ));
+        (che_do, ba) = (ALL.to_string(), BoBa::default());
+    }
     ba.ghi_de(tv, cots)?;
     let lo = match tv.get("lo").filter(|v| !v.is_null()) {
         None => LO_MAC_DINH,
@@ -248,7 +258,8 @@ pub(crate) fn tra_loi(
     };
     let xml = viewxml(&vao.ba, &hien, cots, &ctx, vao.lo)?;
     let dau = dau_van_tay(&xml);
-    let (gi, href, truoc, x) = vao.con_tro.clone().unwrap_or_default();
+    let (vt, x) = vao.con_tro.clone().unwrap_or_default();
+    let (_, href, truoc, _) = &vt;
     if vao.con_tro.is_some() && x != dau {
         return Err("`con_tro` không hợp lệ".into());
     }
@@ -265,29 +276,31 @@ pub(crate) fn tra_loi(
         .filter(|c| nhieu_gt(c));
     let goc: Vec<Value>;
     let muc: Vec<Muc>;
-    let tiep: Option<(usize, String, Vec<String>)>;
+    let tiep: Option<ViTri>;
     let tong: Option<usize>;
     if let Some(c) = cot_nhieu {
         // One query per value; the total is the orders that match, each counted once.
         let mut gt = gia_tri_lua_chon(c);
         gt.push(String::new());
-        (goc, muc, tiep) = xep_trang_nhieu(
-            &gt,
-            &vao.ba.nhom[1..],
-            vao.lo,
-            (gi, href, truoc),
-            |g, h, lo| lay(&viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g])?, h),
-        )?;
+        (goc, muc, tiep) =
+            xep_trang_nhieu(&gt, &vao.ba.nhom[1..], vao.lo, vt.clone(), |g, h, lo| {
+                lay(&viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g])?, h)
+            })?;
         let khong = BoBa {
             nhom: vec![],
             ..vao.ba.clone()
         };
-        tong = lay(&viewxml(&khong, &hien, cots, &ctx, 1)?, "")?.tong;
+        // AHW keeps the total of the first page.
+        tong = if vao.con_tro.is_some() {
+            None
+        } else {
+            lay(&viewxml(&khong, &hien, cots, &ctx, 1)?, "")?.tong
+        };
     } else {
-        let trang = lay(&xml, &href)?;
+        let trang = lay(&xml, href)?;
         let cuoi: Vec<String>;
         if co_nhom {
-            (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, &truoc);
+            (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, truoc);
         } else {
             muc = (0..trang.dong.len())
                 .map(|chi_so| Muc::Don {
@@ -307,7 +320,7 @@ pub(crate) fn tra_loi(
                 ids.len()
             })
         });
-        tiep = trang.tiep.map(|h| (0, h, cuoi));
+        tiep = trang.tiep.map(|h| (0, h, cuoi, 0));
         goc = trang.dong;
     }
 
@@ -388,7 +401,7 @@ pub(crate) fn tra_loi(
         "cot_hien": hien,
         "dong": dong,
         "has_more": tiep.is_some(),
-        "con_tro": tiep.as_ref().map(|(i, h, g)| ma_hoa_con_tro(*i, h, g, &dau)),
+        "con_tro": tiep.as_ref().map(|t| ma_hoa_con_tro(t, &dau)),
         "tong": tong,
         "ghi_chu": vao.ghi_chu,
     });
