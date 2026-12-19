@@ -5,6 +5,7 @@ mod form_don;
 mod ghi;
 mod hanh_dong;
 mod kho_lenh;
+mod kho_nen;
 mod nghe;
 mod tab_bang_don;
 mod tab_chi_tiet;
@@ -12,6 +13,7 @@ mod tab_don;
 mod tab_kho;
 mod tab_tai_khoan;
 mod tab_thiet_lap;
+mod tab_tim;
 mod tab_xem;
 
 use hanh_dong::Che;
@@ -35,6 +37,15 @@ fn main() -> ExitCode {
         ["tab", "tai-khoan", lenh @ ..] => tab_tai_khoan::chay(lenh),
         ["login", lenh @ ..] => {
             dang_nhap::chay(lenh).map(|chu| serde_json::json!({ "view": "text", "text": chu }))
+        }
+        // Search helpers of the Orders tab, run like `tab che-do-xem-luu` (account of the workflow).
+        ["tab", ten @ ("tim-goi-y" | "tim-nguoi"), rest @ ..] => {
+            let lenh = &ten[4..];
+            let args: Vec<&str> = std::iter::once(lenh).chain(rest.iter().copied()).collect();
+            kho_lenh::chay(&args).map(|mut v| {
+                v["view"] = serde_json::json!(ten.replace('-', "_"));
+                v
+            })
         }
         ["kho", lenh @ ..] => kho_lenh::chay(lenh),
         ["listen"] => return nghe::chay(),

@@ -56,7 +56,9 @@ impl Rig {
     /// The executable with the rig's folders; add arguments and more environment, then run.
     pub fn command(&self) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_teams-plugin"));
-        c.env("AHW_TEAMS_DATA", self.data())
+        // The tab starts no background sync in tests unless a test removes this.
+        c.env("AHW_TEAMS_KHONG_NEN", "1")
+            .env("AHW_TEAMS_DATA", self.data())
             .env("AHW_TEAMS_TOKEN_STORE", self.tokens())
             .env("LOCALAPPDATA", self.dir.path().join("local"));
         c

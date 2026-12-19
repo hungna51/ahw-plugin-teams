@@ -38,7 +38,10 @@ Hai kiểu trả lời, chọn theo stdin:
 | `loc` | Đối tượng `{<cột>: giá trị}`. Giá trị là **danh sách** (HOẶC trong một cột; giữa các cột là VÀ; tối đa 50 giá trị mỗi cột) hoặc `{"tuong_doi": …}`. |
 | `lo` | Số đơn mỗi trang, 1 đến 500, mặc định 100. |
 | `con_tro` | Chuỗi nhận ở trang trước (`con_tro` của trả lời). Chuỗi mờ: AHW chép lại, không sửa; nó mang dấu vân tay của truy vấn (không kể `lo`), nên cùng `con_tro` mà đổi `nhom`, `sap_xep`, `loc`, `che_do_xem` thì lỗi "`con_tro` không hợp lệ". Gửi kèm đúng `nhom`, `sap_xep`, `loc`, `che_do_xem` của trang đầu. |
-| `tag`, `ids` | **Dành cho B5, B6.** `null` hoặc `[]` được chấp nhận (không hỏi gì); danh sách có phần tử, hoặc kiểu khác, thì lỗi "chưa được hỗ trợ". |
+| `tag` | **Dành cho B6.** `null` hoặc `[]` được chấp nhận (không hỏi gì); danh sách có phần tử, hoặc kiểu khác, thì lỗi "chưa được hỗ trợ". |
+| `ids` | **Mới (B5).** Danh sách `id` đơn (số hoặc chuỗi số), tối đa **500**, bỏ trùng. Plugin thêm `ID In (…)` (AND) vào truy vấn, ghép với `nhom`, `sap_xep`, `loc`, `che_do_xem`. Nhiều hơn 500 hoặc không phải số: lỗi, không gửi gì. `null`, `[]`, vắng: chạy như cũ. **Thứ tự:** nếu không có `sap_xep` và không nhóm, dòng trả về theo **đúng thứ tự `ids`** (thứ hạng của tìm kiếm), phân trang bằng `con_tro` kiểu vị trí (`lo` dòng một trang, `tong` ở trang đầu); có `sap_xep` hoặc `nhom` thì theo SharePoint như thường. |
+| `tim` | **Mới (B5).** `{chuoi, nguoi?: [tên]}`. Plugin tự chạy `kho tim` rồi truy vấn `ids` như trên; xem "Tìm kiếm". Chuỗi rỗng và không có `nguoi`: coi như không tìm. Không đi cùng `ids` (lỗi). |
+| `mo_tab` | **Mới (B5).** `true` ở lần mở tab: plugin chạy một vòng đồng bộ tăng dần ở nền (mặc định chỉ chạy khi kho cũ hơn 5 phút). |
 
 Quy tắc ghi đè: `nhom`, `sap_xep`, `loc` nếu **có mặt** (kể cả `[]`, `null`, `{}`) thì thay phần tương ứng của chế độ xem; vắng thì lấy của chế độ xem. Nhờ đó AHW gửi trạng thái đang làm việc mà không phải lưu chế độ xem.
 
@@ -111,6 +114,31 @@ Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `Ren
 
 Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi cứng theo tên cột** (G14 nguyên tắc 2, 3).
 
+## Tìm kiếm (B5, G15)
+
+Trả lời có thêm `tim` khi yêu cầu có `tim`:
+
+```json
+"tim": { "tong": 640, "bi_cat": true, "tam": false, "dang_lap": false, "cu": false, "ids": [812, 77] }
+```
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `tong`, `bi_cat` | Số đơn khớp trong kho; `bi_cat` đúng khi hơn 500 (chỉ 500 đơn xếp hạng đầu được hiện): AHW báo "Có N đơn khớp, chỉ hiện 500…". Khi `tam`, `tong` lấy từ SharePoint. |
+| `ids` | Các `id` đã dùng, theo thứ hạng. Trang sau gửi lại **`ids`** này (không gửi `tim`) cùng `con_tro`, để kho đổi giữa chừng không làm lệch trang. Không có khi `tam`: trang sau gửi lại `tim`. |
+| `tam` | Kho chưa có hoặc đang lập: tìm tạm bằng `Contains` của SharePoint trên mã đơn (`Title`) và cột có vai `chu_y`; mọi từ phải khớp (ở mã đơn hoặc chú ý), khớp cả dấu. Nếu SharePoint từ chối `Contains` trên cột chú ý nhiều dòng thì chỉ tìm theo mã đơn (hỏi một lần, ghi vào `kho-tim-tam.json`). Tìm tạm **không tìm theo tên người**; chỉ có `nguoi` thì không trả đơn nào. |
+| `dang_lap` | Kho đang lập: AHW ghi "Đang lập chỉ mục: chưa tìm được theo tên người". |
+| `cu` | Kho cũ hơn 5 phút; plugin đã bắt đầu một vòng đồng bộ ở nền. |
+
+Đồng bộ ở nền (G15 điều 4.1, 5.2): plugin chạy `kho dong-bo` thành **tiến trình con tách rời** (Windows: `CREATE_NO_WINDOW | DETACHED_PROCESS`) nên lệnh trả lời ngay. Lần mở đầu của (nguồn, tài khoản) hoặc kho còn `dang_lap`: lập kho (tối đa 600 giây một lượt; bị ngắt thì lần mở kế chạy tiếp từ lô cuối). Kho sẵn sàng: một vòng tăng dần khi `mo_tab` hoặc kho cũ hơn 5 phút, và sau khi plugin ghi lên danh sách (sửa đơn, lưu form, thêm tệp). Biến môi trường `AHW_TEAMS_KHONG_NEN` (có đặt là tắt) dành cho test.
+
+Lệnh anh em của `tab don`, chạy như `tab che-do-xem-luu` (đổi phần cuối của lệnh tab; tài khoản mặc định của workflow; vào `{"chuoi": "…", "toi_da"|"gioi_han": n}`):
+
+- `teams-plugin tab tim-goi-y [nguon]` → `{view: "tim_goi_y", goi_y: [{loai, gia_tri, so_don}], dang_lap}` (tối đa 6).
+- `teams-plugin tab tim-nguoi [nguon]` → `{view: "tim_nguoi", nguoi: [{ten, so_don}]}` (danh sách "@").
+
+Cả hai chỉ đọc kho trên máy (như `kho goi-y`, `kho nguoi`), không hỏi SharePoint.
+
 ## Chế độ xem
 
 - Có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất) và **`Tiến độ`** = nhóm một cấp theo cột có **vai `han`** của nguồn (cột hạn hoàn thành của nguồn; không có tên cột nào ghi cứng). Nguồn chưa gán vai `han` thì chọn Tiến độ báo lỗi nêu vai thiếu.
@@ -129,7 +157,7 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 ## Giới hạn đã biết
 
 - Ô trống xếp **đầu** khi sắp xếp tăng dần (SharePoint làm vậy); spec G14 điều 6.3 muốn xuống cuối. Chưa xử lý, ghi ở `quyet-dinh.md`.
-- Chưa nhận `tag`, `ids` (B5, B6).
+- Chưa nhận `tag` (B6).
 - Màu dòng lấy từ định dạng của chế độ xem mặc định của SharePoint; cột nào định dạng cần mà không nằm trong `cot_hien` thì không có giá trị khi tính màu.
 - Sắp xếp theo cột chưa lập chỉ mục trên danh sách quá 5000 đơn có thể bị SharePoint từ chối; thông báo của Microsoft được chuyển nguyên văn.
 

@@ -33,8 +33,10 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     let thu_muc = thu_muc_du_lieu()?;
     let so_nguon = SoNguon::doc(&thu_muc)?;
     let so_tk = SoTaiKhoan::doc(&thu_muc)?;
-    let nguon = chon_nguon_tab(&so_nguon, "", arg_nguon)?;
-    let tk = chon_tai_khoan_tab(&so_tk, "", arg_tk)?;
+    // The child of a background sync gets source and account on stdin, not on its command line.
+    let tu_stdin = |k: &str| stdin[k].as_str().map(str::trim).unwrap_or("");
+    let nguon = chon_nguon_tab(&so_nguon, tu_stdin("nguon"), arg_nguon)?;
+    let tk = chon_tai_khoan_tab(&so_tk, tu_stdin("tai_khoan"), arg_tk)?;
     if lenh == "dong-bo" {
         let giay = stdin["toi_da_giay"]
             .as_u64()
@@ -52,7 +54,20 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             nguon,
             &tk.nhan,
             Duration::from_secs(giay),
-        ))?;
+        ));
+        // Keep the last error where `tim` and `trang-thai` can show it (the child prints nothing).
+        let khoa = kho::khoa(&nguon.list_id, &tk.nhan);
+        match &kq {
+            Err(e) => crate::kho_nen::ghi_loi(&thu_muc, &khoa, Some(e)),
+            Ok(k) if k.cu => crate::kho_nen::ghi_loi(
+                &thu_muc,
+                &khoa,
+                Some("Không kết nối được SharePoint; đang dùng kho cũ."),
+            ),
+            Ok(k) if k.dang_chay_khac => {}
+            Ok(_) => crate::kho_nen::ghi_loi(&thu_muc, &khoa, None),
+        }
+        let kq = kq?;
         return Ok(json!({
             "so_don": kq.so_don,
             "cap_nhat": kq.cap_nhat,
@@ -120,11 +135,17 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             let n = kho.nguoi(chuoi, so("gioi_han", 50))?;
             json!({ "nguoi": n.iter().map(|(ten, so_don)| json!({ "ten": ten, "so_don": so_don })).collect::<Vec<_>>() })
         }
-        _ => json!({
-            "so_don": tt.so_don,
-            "cap_nhat": tt.cap_nhat,
-            "dang_lap": tt.dang_lap,
-            "kich_thuoc": tt.kich_thuoc,
-        }),
+        _ => {
+            let mut ra = json!({
+                "so_don": tt.so_don,
+                "cap_nhat": tt.cap_nhat,
+                "dang_lap": tt.dang_lap,
+                "kich_thuoc": tt.kich_thuoc,
+            });
+            if let Some(l) = crate::kho_nen::doc_loi(&thu_muc, kho.khoa()) {
+                ra["loi_cuoi"] = l;
+            }
+            ra
+        }
     })
 }

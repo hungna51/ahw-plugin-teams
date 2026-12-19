@@ -146,6 +146,7 @@ async fn ghi_cac_cot(
         gc.sua_don(n, don, &d.etag, &body).await?;
     }
     quen_bieu_mau(&n.list_id);
+    crate::kho_nen::sau_ghi(n, gc.tai_khoan());
     Ok(())
 }
 
@@ -202,6 +203,7 @@ pub async fn dinh_tep(
         da_dinh.push(t.ten);
     }
     quen_bieu_mau(&n.list_id);
+    crate::kho_nen::sau_ghi(n, gc.tai_khoan());
     Ok(json!({ "don": don, "tep": da_dinh, "tai_khoan": gc.tai_khoan().nhan }))
 }
 
