@@ -412,7 +412,6 @@ fn i_td_09_bad_columns_and_values_are_refused_before_anything_is_asked() {
         (json!({"loc": {"HAN": ["31/12/2099"]}}), "không phải ngày"),
         (json!({"sap_xep": {"cot": "XX"}}), "không có cột `XX`"),
         (json!({"lo": 501}), "`lo`"),
-        (json!({"tag": ["Quá hạn"]}), "`tag`"),
         (json!({"ids": [1]}), "`ids`"),
     ];
     for (tv, mong) in cases {
@@ -694,19 +693,21 @@ fn i_td_17_a_cursor_belongs_to_the_query_it_came_from() {
 fn i_td_18_empty_tag_and_ids_are_accepted_and_a_filled_or_wrong_one_is_not() {
     let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
     don(&rig, &sv, json!({"tag": [], "ids": null}));
-    for tv in [
-        json!({"tag": ["x"]}),
-        json!({"ids": "1"}),
-        json!({"tag": 1}),
-    ] {
-        let e = loi(
-            &rig,
-            &sv,
-            &["tab", "don"],
-            &json!({"inputs": {"nguon": "N1"}, "truy_van": tv}),
-        );
-        assert!(e.contains("chưa được hỗ trợ"), "{tv}: {e}");
-    }
+    // `tag` is supported since B6 (I-TG-08, I-TG-09); only `ids` waits for B5.
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}, "truy_van": {"ids": "1"}}),
+    );
+    assert!(e.contains("chưa được hỗ trợ"), "{e}");
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}, "truy_van": {"tag": 1}}),
+    );
+    assert!(e.contains("`tag`"), "{e}");
 }
 
 #[test]

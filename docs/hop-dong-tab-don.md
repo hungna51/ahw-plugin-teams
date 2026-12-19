@@ -38,7 +38,8 @@ Hai kiểu trả lời, chọn theo stdin:
 | `loc` | Đối tượng `{<cột>: giá trị}`. Giá trị là **danh sách** (HOẶC trong một cột; giữa các cột là VÀ; tối đa 50 giá trị mỗi cột) hoặc `{"tuong_doi": …}`. |
 | `lo` | Số đơn mỗi trang, 1 đến 500, mặc định 100. |
 | `con_tro` | Chuỗi nhận ở trang trước (`con_tro` của trả lời). Chuỗi mờ: AHW chép lại, không sửa; nó mang dấu vân tay của truy vấn (không kể `lo`), nên cùng `con_tro` mà đổi `nhom`, `sap_xep`, `loc`, `che_do_xem` thì lỗi "`con_tro` không hợp lệ". Gửi kèm đúng `nhom`, `sap_xep`, `loc`, `che_do_xem` của trang đầu. |
-| `tag`, `ids` | **Dành cho B5, B6.** `null` hoặc `[]` được chấp nhận (không hỏi gì); danh sách có phần tử, hoặc kiểu khác, thì lỗi "chưa được hỗ trợ". |
+| `tag` | **Mới (B6).** Danh sách tên tag (xem mục Tag): đơn thuộc **một trong** các tag (HOẶC), giao (VÀ) với chế độ xem và `loc`. `null`, `[]` và `["Tất cả"]` không lọc. Các tag phải **cùng một cột** (khác cột: lỗi "cùng một cột"; AHW thay tag cũ trước khi gửi). Tên lạ hoặc tag đã ẩn: lỗi "Không có tag". `con_tro` mang dấu vân tay của tag như của `loc`. |
+| `ids` | **Dành cho B5.** `null` hoặc `[]` được chấp nhận (không hỏi gì); danh sách có phần tử, hoặc kiểu khác, thì lỗi "chưa được hỗ trợ". |
 
 Quy tắc ghi đè: `nhom`, `sap_xep`, `loc` nếu **có mặt** (kể cả `[]`, `null`, `{}`) thì thay phần tương ứng của chế độ xem; vắng thì lấy của chế độ xem. Nhờ đó AHW gửi trạng thái đang làm việc mà không phải lưu chế độ xem.
 
@@ -126,10 +127,38 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 
 `thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`). Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` và `Tiến độ` không đổi tên, không xóa. Bộ ba của `luu` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
 
+## Tag lọc nhanh (G14 điều 10, 11)
+
+Một bộ tag cho mỗi nguồn, dùng chung mọi chế độ xem. Mỗi tag lọc **một cột**: `{ten, cot, mau, mac_dinh, gia_tri: [..] | tuong_doi: "qua_han"}` (`gia_tri` gồm `""` cho ô trống). `Tất cả` luôn đứng đầu (`cot: ""`, không lọc, không ẩn, không sửa). `mau` là một trong 16 màu của `bang_mau`.
+
+**Bộ mặc định** (lập từ cột, không ghi cứng trong logic):
+
+- `Quá hạn`: có khi nguồn có cả vai `han` và vai `trang_thai`; là mục tương đối `qua_han` của cột hạn (cùng CAML với Filters; trạng thái xong lấy từ cài đặt `trang_thai_xong`).
+- Nguồn đơn (mặc định): các tag của cài đặt `tag_mac_dinh` (mỗi tag `Tên` hoặc `Tên = giá trị, giá trị`, ngăn cách `;`; tên giá trị khớp lựa chọn của cột trạng thái không phân biệt hoa thường và dấu; dấu `*` là ô trống cộng mọi trạng thái chưa tag nào nhận). Bỏ trống thì dùng: Câu hỏi - Xác nhận, Đang check, Đang triển khai, Chưa triển khai / Khác (Khác = Chưa triển khai, trống và mọi trạng thái còn lại).
+- Nguồn có tên trong cài đặt `nguon_tag_theo_trang_thai` (mặc định `Báo giá`): mỗi lựa chọn của cột trạng thái một tag (tối đa 8 tag đầu theo thứ tự của danh sách), phần còn lại cộng ô trống gộp vào `Khác`.
+
+Tag tự tạo lưu trên máy, theo danh sách và theo **tài khoản** (`tag.json`, ghi nguyên tử), không chia sẻ. Tag của cột danh sách không còn thì không hiện. Tên không trùng (bỏ dấu, không phân biệt hoa thường) với tag nào, kể cả tag mặc định đang ẩn; 1 đến 40 ký tự.
+
+### Lệnh `teams-plugin tab tag [nguon]`
+
+Vào: `{ "inputs": {"nguon": "…"}, "thao_tac": "ds" | "dem" | "tao" | "sua" | "an" | "khoi-phuc" | "thu-tu", … }` (gạch dưới cũng được: `khoi_phuc`, `thu_tu`). Tab dùng tài khoản mặc định của workflow.
+
+| `thao_tac` | Tham số | Việc |
+|---|---|---|
+| `ds` | | Liệt kê. Không gửi truy vấn dữ liệu. |
+| `dem` | `che_do_xem` (mặc định `ALL`) | Thêm khóa `dem: {<tên tag>: số}`. Mỗi tag một truy vấn tổng hợp `ID.COUNT` (một dòng) trên SharePoint, **chỉ theo chế độ xem** (giữ `loc` của chế độ xem, bỏ nhóm và sắp xếp; không có ô tìm, không có Filters). `Tất cả` đếm chính chế độ xem. Tag không đếm được: `null` và một dòng `ghi_chu`. |
+| `tao` | `ten`, `mau`, `loc` | Tạo từ `loc` như của truy vấn (đúng một cột; giá trị Filters đang tick, hoặc mục tương đối). Filters trống hoặc nhiều cột: lỗi. |
+| `sua` | `ten`, `ten_moi?`, `mau?` | Đổi tên và/hoặc màu (tag mặc định cũng được; không sửa `Tất cả`). |
+| `an` | `ten` | Tag mặc định thì ẩn, tag tự tạo thì xóa. Không ẩn `Tất cả`. |
+| `khoi-phuc` | | Hiện lại tag mặc định đã ẩn, trả tên và màu gốc. Tag tự tạo giữ nguyên. |
+| `thu-tu` | `ten: [tên theo thứ tự mới]` | `Tất cả` luôn đứng đầu; tên lạ: lỗi. |
+
+Ra: `{view: "tag_ds", nguon, tag: [..], an: [tên gốc các tag mặc định đang ẩn], bang_mau: [16 màu], thong_bao, ghi_chu, dem?}`. Lỗi: thoát mã 1, stderr tiếng Việt, tệp không đổi. `tag.json` hỏng: `ds` và `dem` chạy với bộ mặc định và nêu tệp trong `ghi_chu`; các lệnh đổi từ chối và không ghi đè.
+
 ## Giới hạn đã biết
 
 - Ô trống xếp **đầu** khi sắp xếp tăng dần (SharePoint làm vậy); spec G14 điều 6.3 muốn xuống cuối. Chưa xử lý, ghi ở `quyet-dinh.md`.
-- Chưa nhận `tag`, `ids` (B5, B6).
+- Chưa nhận `ids` (B5).
 - Màu dòng lấy từ định dạng của chế độ xem mặc định của SharePoint; cột nào định dạng cần mà không nằm trong `cot_hien` thì không có giá trị khi tính màu.
 - Sắp xếp theo cột chưa lập chỉ mục trên danh sách quá 5000 đơn có thể bị SharePoint từ chối; thông báo của Microsoft được chuyển nguyên văn.
 
