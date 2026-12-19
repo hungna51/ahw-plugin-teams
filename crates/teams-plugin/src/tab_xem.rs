@@ -53,7 +53,7 @@ pub(crate) fn ve_don(
     rt: &Rt,
     nguon: &Nguon,
     tk: &TaiKhoan,
-    (so_nguon, so_tk): (&SoNguon, &SoTaiKhoan),
+    so_nguon: &SoNguon,
     thu_muc: &Path,
     inputs: &Map<String, Value>,
 ) -> Result<Value, String> {
@@ -231,7 +231,6 @@ pub(crate) fn ve_don(
         text += &format!("\n{g}");
     }
     let ds_nguon: Vec<&str> = so_nguon.nguon.iter().map(|n| n.ten.as_str()).collect();
-    let ds_tk: Vec<&str> = so_tk.tai_khoan.iter().map(|t| t.nhan.as_str()).collect();
     let ds_xem: Vec<&str> = ds.iter().map(|x| x.ten.as_str()).collect();
     Ok(json!({
         "view": "sections",
@@ -247,7 +246,6 @@ pub(crate) fn ve_don(
                         "timeout_s": 60,
                         "inputs": [
                             { "name": "nguon", "label": "Nguồn", "kind": "choice", "choices": ds_nguon, "default": nguon.ten },
-                            { "name": "tai_khoan", "label": "Tài khoản", "kind": "choice", "choices": ds_tk, "default": tk.nhan },
                             { "name": "che_do_xem", "label": "Chế độ xem", "kind": "choice", "choices": ds_xem, "default": xem.ten },
                             { "name": "tim", "label": "Tìm mã đơn", "kind": "text", "default": o_chu(inputs, "tim") }
                         ]
@@ -372,7 +370,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     let so_nguon = SoNguon::doc(&thu_muc)?;
     let so_tk = SoTaiKhoan::doc(&thu_muc)?;
     let nguon = chon_nguon_tab(&so_nguon, o_chu(&inputs, "nguon"), arg_nguon)?;
-    let tk = chon_tai_khoan_tab(&so_tk, o_chu(&inputs, "tai_khoan"), arg_tk)?;
+    let tk = chon_tai_khoan_tab(&so_tk, "", arg_tk)?;
     let thao_tac = Some(o_chu(&inputs, "thao_tac"))
         .filter(|s| !s.is_empty())
         .or(arg_thao_tac)
@@ -492,7 +490,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
 }
 
 /// The value of `[$Column]`, `[$Column.title]` or `[$Column.email]` in a row (G14 item 19).
-fn cot_cua_dong(r: &Value, ten: &str) -> Option<Value> {
+pub(crate) fn cot_cua_dong(r: &Value, ten: &str) -> Option<Value> {
     let (cot, phan) = match ten.split_once('.') {
         Some((c, p)) => (c, Some(p)),
         None => (ten, None),
@@ -538,7 +536,13 @@ fn tach_gia_tri(v: &Value, nhieu: bool) -> Vec<String> {
 }
 
 /// A cell as the AHW table takes it: pills for choices, people for person columns, else text.
-fn o_giau(loai: &str, v: &Value, text: &str, mo_ta: Option<&MoTaBieuMau>, ten: &str) -> Value {
+pub(crate) fn o_giau(
+    loai: &str,
+    v: &Value,
+    text: &str,
+    mo_ta: Option<&MoTaBieuMau>,
+    ten: &str,
+) -> Value {
     let cot = mo_ta.and_then(|m| m.cot(ten));
     match loai {
         "Choice" | "MultiChoice" => {

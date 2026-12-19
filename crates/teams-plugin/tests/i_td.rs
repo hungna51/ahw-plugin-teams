@@ -1,0 +1,591 @@
+//! I-TD-* (`specs/g14v2-b1-tests.md`): the Orders tab as data. Group, sort and filter go to
+//! SharePoint as CAML; the plugin sends column definitions, rows, group rows and a cursor.
+//! Written before the code. All names, hosts and ids are invented.
+
+mod support;
+
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::{Output, Stdio};
+use support::{FakeServer, Route, route};
+
+const VIEWS: &str = "GET /sites/A/_api/web/lists(guid'l1')/views";
+const FIELDS: &str = "GET /sites/A/_api/web/lists(guid'l1')/fields";
+const CONTENTTYPES: &str = "GET /sites/A/_api/web/lists(guid'l1')/contenttypes";
+const RENDER: &str = "POST /sites/A/_api/web/lists(guid'l1')/RenderListDataAsStream";
+
+fn fields() -> Route {
+    let f = |n: &str, t: &str, extra: Value| {
+        let mut v = json!({"InternalName": n, "Title": n.to_lowercase(), "TypeAsString": t, "Hidden": false});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    route(
+        FIELDS,
+        "200 OK",
+        json!({"value": [
+            f("Title", "Text", json!({"Title": "Mã đơn"})),
+            f("TT", "Choice", json!({"Title": "Trạng thái", "Choices": ["A", "B", "Đã hoàn thành"]})),
+            f("LOAI", "MultiChoice", json!({"Title": "Loại", "Choices": ["L1", "L2"]})),
+            f("HAN", "DateTime", json!({"Title": "Hạn", "DisplayFormat": 0})),
+            f("NL", "User", json!({"Title": "Người làm"})),
+            f("NC", "UserMulti", json!({"Title": "Người check", "AllowMultipleValues": true})),
+            f("SL", "Number", json!({"Title": "Số tấm"})),
+            f("CY", "Note", json!({"Title": "Chú ý"})),
+        ]}),
+    )
+}
+
+fn base() -> Vec<Route> {
+    vec![
+        support::hanh_dong::token_ok(),
+        route(CONTENTTYPES, "200 OK", json!({"value": []})),
+        fields(),
+        route(
+            VIEWS,
+            "200 OK",
+            json!({"value": [{"Id": "v1", "Title": "Mặc định", "DefaultView": true, "Hidden": false,
+                "ViewType": "HTML", "ViewQuery": "", "ViewFields": {"Items": ["LinkTitle", "TT", "HAN"]}}]}),
+        ),
+    ]
+}
+
+fn start(mut rs: Vec<Route>) -> (FakeServer, support::Rig) {
+    let mut all = base();
+    all.append(&mut rs);
+    let sv = FakeServer::start(all);
+    let rig = support::Rig::new();
+    rig.seed_sources(&sv.url);
+    (sv, rig)
+}
+
+fn run_raw(rig: &support::Rig, sv: &FakeServer, args: &[&str], stdin: &Value) -> Output {
+    let mut child = rig
+        .command()
+        .args(args)
+        .env("AHW_SETTING_TENANT_ID", "tenant")
+        .env("AHW_SETTING_CLIENT_ID", "client")
+        .env("AHW_TEAMS_LOGIN_URL", &sv.url)
+        .env("AHW_TEAMS_GRAPH_URL", &sv.url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("SECRET-TOKEN")
+            && !String::from_utf8_lossy(&out.stderr).contains("SECRET-TOKEN"),
+        "token leaked"
+    );
+    out
+}
+
+fn run(rig: &support::Rig, sv: &FakeServer, args: &[&str], stdin: &Value) -> Value {
+    let out = run_raw(rig, sv, args, stdin);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn loi(rig: &support::Rig, sv: &FakeServer, args: &[&str], stdin: &Value) -> String {
+    let out = run_raw(rig, sv, args, stdin);
+    assert!(!out.status.success(), "should fail");
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+fn don(rig: &support::Rig, sv: &FakeServer, tv: Value) -> Value {
+    run(
+        rig,
+        sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}, "truy_van": tv}),
+    )
+}
+
+fn luu(rig: &support::Rig, sv: &FakeServer, st: Value) -> Result<Value, String> {
+    let mut st = st;
+    st["inputs"] = json!({"nguon": "N1"});
+    let out = run_raw(rig, sv, &["tab", "che-do-xem-luu"], &st);
+    if out.status.success() {
+        Ok(serde_json::from_slice(&out.stdout).unwrap())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).to_string())
+    }
+}
+
+/// The `ViewXml` of the last render request.
+fn xml_cuoi(sv: &FakeServer) -> String {
+    let yc = sv
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|r| r.starts_with(RENDER))
+        .expect("render");
+    let than: Value = serde_json::from_str(yc.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    than["parameters"]["ViewXml"].as_str().unwrap().to_string()
+}
+
+fn render(rows: Vec<Value>) -> Route {
+    route(RENDER, "200 OK", json!({"Row": rows}))
+}
+
+fn r(id: &str, tt: &str) -> Value {
+    json!({"ID": id, "Title": format!("AB-{id}"), "TT": tt, "HAN": "2099-01-05T00:00:00Z"})
+}
+
+fn dong(v: &Value) -> &Vec<Value> {
+    v["dong"].as_array().unwrap()
+}
+
+#[test]
+fn i_td_01_the_first_page_has_the_column_definitions_read_from_sharepoint() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    let v = don(&rig, &sv, json!({}));
+    assert_eq!(v["view"], "bang_don");
+    let cot = |n: &str| {
+        v["cot"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["ten"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(cot("TT")["kieu"], "choice");
+    assert_eq!(cot("TT")["nhieu"], false);
+    let tt = cot("TT");
+    let lc: Vec<&str> = tt["lua_chon"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["gia_tri"].as_str().unwrap())
+        .collect();
+    assert_eq!(lc, ["A", "B", "Đã hoàn thành"]);
+    assert!(cot("TT")["lua_chon"][0]["mau"].is_string());
+    assert_eq!(
+        (cot("LOAI")["kieu"].clone(), cot("LOAI")["nhieu"].clone()),
+        (json!("multichoice"), json!(true))
+    );
+    assert_eq!(
+        (cot("NL")["kieu"].clone(), cot("NL")["nhieu"].clone()),
+        (json!("person"), json!(false))
+    );
+    assert_eq!(
+        (cot("NC")["kieu"].clone(), cot("NC")["nhieu"].clone()),
+        (json!("person"), json!(true))
+    );
+    assert_eq!(cot("HAN")["kieu"], "date");
+    assert_eq!(cot("SL")["kieu"], "number");
+    assert_eq!(cot("CY")["kieu"], "multiline");
+    assert_eq!(cot("Title")["ten_hien"], "Mã đơn");
+    assert!(cot("Title").get("lua_chon").is_none());
+}
+
+#[test]
+fn i_td_02_all_is_everything_newest_first_with_no_group_rows() {
+    let render = route(
+        RENDER,
+        "200 OK",
+        json!({"Row": [r("2", "A"), r("1", "B")], "LastRow": [{"ID": "x", "ID.COUNT": "2"}]}),
+    );
+    let (sv, rig) = start(vec![render]);
+    let v = don(&rig, &sv, json!({"che_do_xem": "ALL"}));
+    let x = xml_cuoi(&sv);
+    assert!(!x.contains("<Where>") && !x.contains("<GroupBy"), "{x}");
+    assert!(x.contains("<OrderBy><FieldRef Name=\"Created\" Ascending=\"FALSE\"/></OrderBy>"));
+    assert!(x.contains("<RowLimit Paged=\"TRUE\">100</RowLimit>"));
+    assert_eq!(v["che_do_xem"], "ALL");
+    assert!(v.get("nhom").is_none());
+    assert!(
+        dong(&v)
+            .iter()
+            .all(|d| d.get("group").is_none() && d.get("nhom").is_none())
+    );
+    assert_eq!(dong(&v).len(), 2);
+    assert_eq!(dong(&v)[0]["id"], "2");
+    assert_eq!(v["tong"], 2);
+    assert_eq!(v["has_more"], false);
+    assert_eq!(v["columns"], json!(["Mã đơn", "Trạng thái", "Hạn"]));
+    assert_eq!(v["cot_hien"], json!(["LinkTitle", "TT", "HAN"]));
+}
+
+#[test]
+fn i_td_03_a_next_page_gives_a_cursor_and_the_cursor_reads_the_next_page() {
+    let first = route(
+        RENDER,
+        "200 OK",
+        json!({"Row": [r("2", "A")], "NextHref": "?Paged=TRUE&p_ID=2&PageFirstRow=2"}),
+    )
+    .once();
+    let (sv, rig) = start(vec![first, render(vec![r("1", "A")])]);
+    let v = don(&rig, &sv, json!({"lo": 1}));
+    assert_eq!(v["has_more"], true);
+    assert!(v["tong"].is_null(), "unknown until SharePoint says");
+    assert!(xml_cuoi(&sv).contains("<RowLimit Paged=\"TRUE\">1</RowLimit>"));
+    let con_tro = v["con_tro"].as_str().unwrap().to_string();
+    let v2 = don(&rig, &sv, json!({"lo": 1, "con_tro": con_tro}));
+    let yc = sv
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|x| x.starts_with(RENDER))
+        .unwrap();
+    assert!(
+        yc.contains("RenderListDataAsStream?Paged=TRUE&p_ID=2&PageFirstRow=2"),
+        "{yc}"
+    );
+    assert_eq!(dong(&v2)[0]["id"], "1");
+    assert_eq!(v2["has_more"], false);
+    assert!(v2["con_tro"].is_null());
+    assert!(
+        v2.get("cot").is_none(),
+        "definitions are read once per tab open"
+    );
+}
+
+#[test]
+fn i_td_04_a_cursor_that_is_not_ours_is_refused() {
+    let (sv, rig) = start(vec![render(vec![])]);
+    for c in ["x", r#"{"h":"/_api/web","g":[]}"#, r#"{"h":"?a b","g":[]}"#] {
+        let e = loi(
+            &rig,
+            &sv,
+            &["tab", "don"],
+            &json!({"truy_van": {"con_tro": c}, "inputs": {"nguon": "N1"}}),
+        );
+        assert!(e.contains("con_tro"), "{e}");
+    }
+    assert!(!sv.requests().iter().any(|r| r.starts_with(RENDER)));
+}
+
+fn nhom_dong(tt: &str, dem: &str, id: &str) -> Value {
+    let mut v = r(id, tt);
+    v["TT.groupdisp"] = json!(tt);
+    v["TT.COUNT.group"] = json!(dem);
+    v
+}
+
+#[test]
+fn i_td_05_grouping_sends_group_by_and_group_rows_only_when_grouped() {
+    let (sv, rig) = start(vec![render(vec![
+        nhom_dong("A", "7", "1"),
+        r("2", "A"),
+        nhom_dong("B", "1", "3"),
+    ])]);
+    let v = don(&rig, &sv, json!({"nhom": [{"cot": "TT"}]}));
+    let x = xml_cuoi(&sv);
+    assert!(x.contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"TT\"/></GroupBy>"));
+    assert_eq!(v["nhom"], json!([{"cot": "TT", "cap": 1}]));
+    let d = dong(&v);
+    assert_eq!(d.len(), 5);
+    assert_eq!(
+        d[0],
+        json!({"group": {"label": "A", "count": 7, "level": 1}})
+    );
+    assert_eq!(d[1]["id"], "1");
+    assert_eq!(d[1]["nhom"], json!(["A"]));
+    assert_eq!(d[4]["nhom"], json!(["B"]));
+    assert_eq!(v["ap_dung"]["nhom"], json!([{"cot": "TT"}]));
+}
+
+#[test]
+fn i_td_06_a_multi_value_column_lists_the_order_in_each_of_its_groups_keyed_by_group_and_id() {
+    let mut a = r("1", "A");
+    a["LOAI"] = json!([{"LookupValue": "L1"}, {"LookupValue": "L2"}]);
+    a["LOAI.groupdisp"] = json!("L1");
+    a["LOAI.COUNT.group"] = json!("1");
+    let mut b = a.clone();
+    b["LOAI.groupdisp"] = json!("L2");
+    let (sv, rig) = start(vec![render(vec![a, b])]);
+    let v = don(&rig, &sv, json!({"nhom": [{"cot": "LOAI"}]}));
+    let d = dong(&v);
+    let ids: Vec<(&Value, &Value)> = d
+        .iter()
+        .filter(|x| x.get("id").is_some())
+        .map(|x| (&x["nhom"][0], &x["id"]))
+        .collect();
+    assert_eq!(
+        ids,
+        [(&json!("L1"), &json!("1")), (&json!("L2"), &json!("1"))]
+    );
+    assert_eq!(d.iter().filter(|x| x.get("group").is_some()).count(), 2);
+}
+
+#[test]
+fn i_td_07_two_group_levels_and_no_third() {
+    let mut a = nhom_dong("A", "3", "1");
+    a["HAN.groupdisp"] = json!("05/01/2099");
+    a["HAN.COUNT.group"] = json!("2");
+    let (sv, rig) = start(vec![render(vec![a, r("2", "A")])]);
+    let v = don(&rig, &sv, json!({"nhom": [{"cot": "TT"}, {"cot": "HAN"}]}));
+    let d = dong(&v);
+    assert_eq!(d[0]["group"]["level"], 1);
+    assert_eq!(
+        d[1]["group"],
+        json!({"label": "05/01/2099", "count": 2, "level": 2})
+    );
+    assert_eq!(d[2]["nhom"], json!(["A", "05/01/2099"]));
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"truy_van": {"nhom": [{"cot":"TT"},{"cot":"HAN"},{"cot":"NL"}]}, "inputs": {"nguon": "N1"}}),
+    );
+    assert!(e.contains("tối đa 2"), "{e}");
+}
+
+#[test]
+fn i_td_08_sort_and_filter_go_to_sharepoint_as_caml() {
+    let (sv, rig) = start(vec![render(vec![])]);
+    don(
+        &rig,
+        &sv,
+        json!({"sap_xep": {"cot": "SL", "giam": true},
+            "loc": {"TT": ["A", "B"], "NL": ["@Me"], "HAN": {"tuong_doi": "qua_han"}, "CY": []}}),
+    );
+    let x = xml_cuoi(&sv);
+    assert!(x.contains("<OrderBy><FieldRef Name=\"SL\" Ascending=\"FALSE\"/><FieldRef Name=\"Created\" Ascending=\"FALSE\"/></OrderBy>"), "{x}");
+    assert!(
+        x.contains("<Value Type=\"Choice\">A</Value>")
+            && x.contains("<Value Type=\"Choice\">B</Value>")
+    );
+    assert!(x.contains("<UserID/>"));
+    assert!(x.contains("<Lt><FieldRef Name=\"HAN\"/>") && x.contains("<Today/>"));
+    assert!(!x.contains("Name=\"CY\""), "an empty list does not filter");
+}
+
+#[test]
+fn i_td_09_bad_columns_and_values_are_refused_before_anything_is_asked() {
+    let (sv, rig) = start(vec![render(vec![])]);
+    let cases = [
+        (json!({"loc": {"XX": ["a"]}}), "không có cột `XX`"),
+        (
+            json!({"loc": {"TT": {"tuong_doi": "qua_han"}}}),
+            "chỉ dùng cho cột ngày",
+        ),
+        (json!({"loc": {"TT": ["@Me"]}}), "chỉ dùng cho cột người"),
+        (json!({"loc": {"HAN": ["31/12/2099"]}}), "không phải ngày"),
+        (json!({"sap_xep": {"cot": "XX"}}), "không có cột `XX`"),
+        (json!({"lo": 501}), "`lo`"),
+        (json!({"tag": ["Quá hạn"]}), "`tag`"),
+        (json!({"ids": [1]}), "`ids`"),
+    ];
+    for (tv, mong) in cases {
+        let e = loi(
+            &rig,
+            &sv,
+            &["tab", "don"],
+            &json!({"truy_van": tv, "inputs": {"nguon": "N1"}}),
+        );
+        assert!(e.contains(mong), "{tv}: {e}");
+    }
+    assert!(!sv.requests().iter().any(|r| r.starts_with(RENDER)));
+}
+
+#[test]
+fn i_td_10_the_built_in_views_are_all_and_tien_do_and_tien_do_groups_by_the_deadline_role() {
+    let (sv, rig) = start(vec![render(vec![nhom_dong("A", "1", "1")])]);
+    let v = don(&rig, &sv, json!({"che_do_xem": "Tiến độ"}));
+    let ds = v["ds_che_do_xem"].as_array().unwrap();
+    let ten: Vec<&str> = ds.iter().map(|x| x["ten"].as_str().unwrap()).collect();
+    assert_eq!(ten, ["ALL", "Tiến độ"]);
+    assert!(ds.iter().all(|x| x["co_san"] == true));
+    // The role of the deadline in the invented source is the column `HAN`.
+    assert!(
+        xml_cuoi(&sv).contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"HAN\"/></GroupBy>")
+    );
+    assert_eq!(v["nhom"], json!([{"cot": "HAN", "cap": 1}]));
+    assert_eq!(ds[0]["ba"]["nhom"], json!([]));
+    assert_eq!(ds[1]["ba"]["nhom"], json!([{"cot": "HAN"}]));
+    assert_eq!(ds[1]["ba"]["sap_xep"], Value::Null);
+}
+
+#[test]
+fn i_td_11_tien_do_follows_the_role_not_a_column_name() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    let tep = rig.data().join("sources.json");
+    let mut so = rig.json(tep.clone());
+    so["nguon"][0]["vai"]["han"] = json!("SL");
+    std::fs::write(&tep, so.to_string()).unwrap();
+    don(&rig, &sv, json!({"che_do_xem": "Tiến độ"}));
+    assert!(
+        xml_cuoi(&sv).contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"SL\"/></GroupBy>")
+    );
+    // Without the role the view cannot be made, and the message says which role is missing.
+    so["nguon"][0]["vai"].as_object_mut().unwrap().remove("han");
+    std::fs::write(&tep, so.to_string()).unwrap();
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"truy_van": {"che_do_xem": "Tiến độ"}, "inputs": {"nguon": "N1"}}),
+    );
+    assert!(e.contains("hạn"), "{e}");
+}
+
+#[test]
+fn i_td_12_a_saved_view_keeps_the_triple_and_can_be_renamed_and_deleted() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    let tv = json!({"nhom": [{"cot": "TT"}], "sap_xep": {"cot": "HAN", "giam": true}, "loc": {"TT": ["A"]}});
+    let ds = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "Việc gấp", "truy_van": tv}),
+    )
+    .unwrap();
+    assert_eq!(ds["ds_che_do_xem"][2]["ten"], "Việc gấp");
+    assert_eq!(ds["ds_che_do_xem"][2]["co_san"], false);
+    assert_eq!(ds["ds_che_do_xem"][2]["ba"]["loc"], json!({"TT": ["A"]}));
+    // Choosing it applies the triple again; a key sent with the query wins over the saved one.
+    let v = don(&rig, &sv, json!({"che_do_xem": "Việc gấp"}));
+    let x = xml_cuoi(&sv);
+    assert!(
+        x.contains("<GroupBy") && x.contains("Value Type=\"Choice\">A<"),
+        "{x}"
+    );
+    assert_eq!(v["che_do_xem"], "Việc gấp");
+    don(
+        &rig,
+        &sv,
+        json!({"che_do_xem": "Việc gấp", "nhom": [], "loc": {}}),
+    );
+    assert!(!xml_cuoi(&sv).contains("<GroupBy"));
+    // The write is on this machine only.
+    assert!(
+        sv.requests().iter().all(|r| !r.starts_with("PATCH")
+            && !r.starts_with("MERGE")
+            && !r.starts_with("DELETE"))
+    );
+
+    let ds = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "doi_ten", "ten": "Việc gấp", "ten_moi": "Gấp"}),
+    )
+    .unwrap();
+    assert_eq!(ds["ds_che_do_xem"][2]["ten"], "Gấp");
+    let ds = luu(&rig, &sv, json!({"thao_tac": "xoa", "ten": "Gấp"})).unwrap();
+    assert_eq!(ds["ds_che_do_xem"].as_array().unwrap().len(), 2);
+    let v = don(&rig, &sv, json!({"che_do_xem": "Gấp"}));
+    assert!(
+        v["ghi_chu"][0]
+            .as_str()
+            .unwrap()
+            .contains("Không còn chế độ xem `Gấp`")
+    );
+    assert_eq!(v["che_do_xem"], "ALL");
+}
+
+#[test]
+fn i_td_13_names_are_checked_and_a_bad_save_changes_nothing() {
+    let (sv, rig) = start(vec![]);
+    let tv = json!({"nhom": [{"cot": "TT"}]});
+    luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "Một", "truy_van": tv}),
+    )
+    .unwrap();
+    let truoc = std::fs::read_to_string(rig.data().join("che-do-xem.json")).unwrap();
+    let dai = "x".repeat(81);
+    for (ten, mong) in [
+        ("", "tên"),
+        ("mot", "trùng"),
+        ("all", "trùng"),
+        ("Tiến độ", "trùng"),
+        (dai.as_str(), "80"),
+    ] {
+        let e = luu(
+            &rig,
+            &sv,
+            json!({"thao_tac": "luu", "ten": ten, "truy_van": tv}),
+        )
+        .unwrap_err();
+        assert!(e.to_lowercase().contains(mong), "{ten}: {e}");
+    }
+    let e = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "Hai", "truy_van": {"nhom": [{"cot": "XX"}]}}),
+    )
+    .unwrap_err();
+    assert!(e.contains("không có cột `XX`"));
+    for t in ["doi_ten", "xoa"] {
+        let e = luu(
+            &rig,
+            &sv,
+            json!({"thao_tac": t, "ten": "ALL", "ten_moi": "Z"}),
+        )
+        .unwrap_err();
+        assert!(e.contains("có sẵn"), "{e}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(rig.data().join("che-do-xem.json")).unwrap(),
+        truoc
+    );
+}
+
+#[test]
+fn i_td_14_a_corrupt_saved_file_is_reported_and_left_alone() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    std::fs::write(rig.data().join("che-do-xem.json"), "{ not json").unwrap();
+    let v = don(&rig, &sv, json!({}));
+    assert!(
+        v["ghi_chu"][0]
+            .as_str()
+            .unwrap()
+            .contains("che-do-xem.json")
+    );
+    let e = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "X", "truy_van": {}}),
+    )
+    .unwrap_err();
+    assert!(e.contains("che-do-xem.json"));
+    assert_eq!(
+        std::fs::read_to_string(rig.data().join("che-do-xem.json")).unwrap(),
+        "{ not json"
+    );
+}
+
+#[test]
+fn i_td_15_the_tab_uses_the_default_account_and_ignores_a_tai_khoan_input() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    let tep = rig.data().join("accounts.json");
+    let mut so = rig.json(tep.clone());
+    so["mac_dinh_workflow"] = json!("Nguoi");
+    std::fs::write(&tep, so.to_string()).unwrap();
+    run(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1", "tai_khoan": "AI"}, "truy_van": {}}),
+    );
+    // Both accounts refresh a token at the fake server; the one asked is the default account.
+    let yc = sv.requests().join("\n");
+    assert!(
+        yc.contains("SECRET-TOKEN-NGUOI-91bc") && !yc.contains("SECRET-TOKEN-AI-7f3a"),
+        "{yc}"
+    );
+    // Neither the new nor the old screen offers an account to choose.
+    let cu = run(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}}),
+    );
+    assert!(!cu.to_string().contains("tai_khoan\""), "{cu}");
+}

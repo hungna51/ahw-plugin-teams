@@ -130,11 +130,12 @@ fn run(rig: &support::Rig, sv: &FakeServer, args: &[&str], stdin: &Value) -> Val
 }
 
 fn don_as(rig: &support::Rig, sv: &FakeServer, che_do: &str, tai_khoan: &str) -> Value {
+    rig.dat_mac_dinh(tai_khoan);
     run(
         rig,
         sv,
         &["tab", "don"],
-        &json!({"inputs": {"nguon": "N1", "tai_khoan": tai_khoan, "che_do_xem": che_do}}),
+        &json!({"inputs": {"nguon": "N1", "che_do_xem": che_do}}),
     )
 }
 

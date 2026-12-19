@@ -7,6 +7,7 @@ pub mod bieu_mau;
 pub mod bieu_thuc;
 pub mod cau_hinh;
 pub mod chat;
+pub mod che_do_luu;
 pub mod che_do_xem;
 pub mod dang_nhap;
 pub mod delta;
@@ -19,5 +20,6 @@ pub mod models;
 pub mod nguon;
 pub mod parse_graph;
 pub mod tai_khoan;
+pub mod truy_van;
 
 pub use reqwest;

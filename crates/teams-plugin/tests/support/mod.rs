@@ -70,6 +70,14 @@ impl Rig {
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
     }
 
+    /// Makes `nhan` the account of the workflow, which the tabs use (G14 item 2).
+    pub fn dat_mac_dinh(&self, nhan: &str) {
+        let tep = self.data().join("accounts.json");
+        let mut so = self.json(tep.clone());
+        so["mac_dinh_workflow"] = json!(nhan);
+        fs::write(tep, so.to_string()).unwrap();
+    }
+
     pub fn accounts(&self) -> Value {
         self.json(self.data().join("accounts.json"))
     }
