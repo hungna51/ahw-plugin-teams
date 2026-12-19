@@ -117,7 +117,7 @@ fn giai_con_tro(s: &str) -> Result<ConTro, String> {
 
 /// The statuses that mean done: the plugin setting `trang_thai_xong` (names split at `,` or
 /// `;`), else the default two.
-fn trang_thai_xong() -> Vec<String> {
+pub(crate) fn trang_thai_xong() -> Vec<String> {
     match std::env::var("AHW_SETTING_TRANG_THAI_XONG") {
         Ok(v) if !v.trim().is_empty() => v
             .split([',', ';'])
@@ -149,22 +149,15 @@ fn cot_hien(sp: &[teams_graph::che_do_xem::CheDoSp], n: &Nguon, cots: &[Cot]) ->
     ds
 }
 
-struct Vao {
+pub(crate) struct Vao {
     che_do: String,
-    ba: BoBa,
+    pub(crate) ba: BoBa,
     lo: usize,
     con_tro: Option<ConTro>,
-    ghi_chu: Vec<String>,
+    pub(crate) ghi_chu: Vec<String>,
 }
 
-fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, String> {
-    // `null` and `[]` mean nothing is asked.
-    if tv
-        .get("tag")
-        .is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
-    {
-        return Err("`tag` chưa được hỗ trợ ở bản này".into());
-    }
+pub(crate) fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, String> {
     let mut ghi_chu = Vec::new();
     let ten = tv["che_do_xem"].as_str().unwrap_or(ALL);
     let (mut che_do, mut ba) = if ten == ALL {
@@ -248,6 +241,7 @@ pub(crate) fn tra_loi(
     }
     let mut vao = doc_vao(&stdin["truy_van"], nguon, cots, &so)?;
     vao.ghi_chu.extend(loi_tep);
+    vao.ba.tag = crate::tab_tag::chon_tag(&stdin["truy_van"], nguon, &tk.nhan, cots, thu_muc)?;
     let sp = rt.block_on(gc.doc_che_do_sp(nguon)).unwrap_or_default();
     let hien = cot_hien(&sp, nguon, cots);
     let xong = trang_thai_xong();

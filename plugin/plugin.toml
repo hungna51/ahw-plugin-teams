@@ -39,6 +39,17 @@ label = "Cột chuỗi trò chuyện"
 kind = "text"
 description = "Tên trong của các cột đơn giữ mã chuỗi Teams, ngăn cách bằng dấu , hoặc ;. Cửa sổ đơn đọc tối đa 2 chuỗi từ các cột này. Bỏ trống thì dùng cột teamsConversationMetadata."
 
+key = "tag_mac_dinh"
+label = "Tag lọc nhanh mặc định"
+kind = "text"
+description = "Bộ tag mặc định của nguồn đơn, ngăn cách bằng dấu ;. Mỗi tag là `Tên` hoặc `Tên = giá trị, giá trị`; dấu * là trạng thái trống và mọi trạng thái chưa tag nào nhận. Bỏ trống thì dùng: Câu hỏi - Xác nhận; Đang check; Đang triển khai; Chưa triển khai / Khác = Chưa triển khai, *. Tất cả và Quá hạn luôn có."
+
+[[setting]]
+key = "nguon_tag_theo_trang_thai"
+label = "Nguồn có tag theo trạng thái"
+kind = "text"
+description = "Tên các nguồn mà mỗi trạng thái là một tag (trạng thái ít gộp vào Khác), ngăn cách bằng dấu , hoặc ;. Bỏ trống thì dùng: Báo giá."
+
 [[setting]]
 key = "thu_muc_tai"
 label = "Thư mục tải tệp"

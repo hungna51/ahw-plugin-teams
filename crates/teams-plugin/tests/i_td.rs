@@ -412,7 +412,6 @@ fn i_td_09_bad_columns_and_values_are_refused_before_anything_is_asked() {
         (json!({"loc": {"HAN": ["31/12/2099"]}}), "không phải ngày"),
         (json!({"sap_xep": {"cot": "XX"}}), "không có cột `XX`"),
         (json!({"lo": 501}), "`lo`"),
-        (json!({"tag": ["Quá hạn"]}), "`tag`"),
         (json!({"ids": [0]}), "`ids`"),
     ];
     for (tv, mong) in cases {
@@ -702,15 +701,14 @@ fn i_td_18_empty_tag_and_ids_are_accepted_and_a_filled_or_wrong_one_is_not() {
         &json!({"inputs": {"nguon": "N1"}, "truy_van": {"ids": "1"}}),
     );
     assert!(e.contains("`ids`"), "{e}");
-    for tv in [json!({"tag": ["x"]}), json!({"tag": 1})] {
-        let e = loi(
-            &rig,
-            &sv,
-            &["tab", "don"],
-            &json!({"inputs": {"nguon": "N1"}, "truy_van": tv}),
-        );
-        assert!(e.contains("chưa được hỗ trợ"), "{tv}: {e}");
-    }
+    // `tag` is read since B6: a wrong type is refused naming `tag`.
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}, "truy_van": {"tag": 1}}),
+    );
+    assert!(e.contains("`tag`"), "{e}");
 }
 
 #[test]
