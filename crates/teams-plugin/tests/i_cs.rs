@@ -818,3 +818,14 @@ fn cs_19_a_new_thread_goes_to_the_first_configured_column() {
     assert!(b["CHUOI2"].as_str().unwrap().contains("c9"), "{b}");
     assert_eq!(b.as_object().unwrap().len(), 1);
 }
+
+#[test]
+fn cs_20_doc_declares_the_ai_tab_with_the_job_frame() {
+    let (rig, sv) = start(nen(vec![]));
+    let r = chay(&rig, &sv, "doc", json!({"don": "7"}));
+    // The order code, the Title column, is the `ma_don` the workflow runs with.
+    assert_eq!(
+        r["tab"],
+        json!([{ "ten": "ai", "nhan": "AI", "khung": "job", "sau": "chat", "ma_don": "AB-7" }])
+    );
+}

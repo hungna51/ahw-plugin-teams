@@ -212,6 +212,8 @@ async fn doc(gc: &GraphClient, n: &Nguon, don: &str) -> Kq<Value> {
         "tai_khoan": gc.tai_khoan().nhan,
         "don": { "id": d.id, "ma": d.title, "etag": d.etag, "url": d.web_url },
         "form": { "groups": form["groups"] },
+        // Only a place for AHW's AI frame; the plugin runs no AI. `ma_don` = the Title column.
+        "tab": [{ "ten": "ai", "nhan": "AI", "khung": "job", "sau": "chat", "ma_don": d.title }],
         "cot": mo_ta.cot.iter().map(dinh_nghia).collect::<Vec<_>>(),
         "quyen": { "sua": duoc_sua, "loi": quyen.err() },
         "thanh_vien_loi": thanh_vien.err(),
