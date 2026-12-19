@@ -319,6 +319,7 @@ pub fn doc_cot(json: &str) -> Vec<CotList> {
             ten: ten.to_string(),
             tieu_de,
             loai,
+            bat_buoc: c.get("required").and_then(|x| x.as_bool()) == Some(true),
             ..Default::default()
         };
         if let Some(ch) = c.get("choice") {

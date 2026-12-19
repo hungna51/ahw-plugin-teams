@@ -112,7 +112,7 @@ pub fn doc_batch(js: &str, so_yeu_cau: usize) -> Vec<Result<(), String>> {
             *o = if (200..300).contains(&ma) {
                 Ok(())
             } else if ma == 429 || ma == 503 {
-                Err("Microsoft đang giới hạn tần suất, thử lại sau".into())
+                Err("Microsoft đang giới hạn tần suất, đơn chưa được ghi; thử lại sau".into())
             } else {
                 Err(format!(
                     "Graph {ma}: {}",
@@ -124,6 +124,29 @@ pub fn doc_batch(js: &str, so_yeu_cau: usize) -> Vec<Result<(), String>> {
         }
     }
     ra
+}
+
+/// The requests Graph throttled (429, 503) and how long it asked to wait (`Retry-After` of the
+/// slowest, at most 30 s).
+pub fn can_thu_lai(js: &str, so_yeu_cau: usize) -> (Vec<usize>, u64) {
+    let v: Value = serde_json::from_str(js).unwrap_or(Value::Null);
+    let (mut lai, mut cho) = (Vec::new(), 0u64);
+    for r in v["responses"].as_array().into_iter().flatten() {
+        let Some(i) = r["id"].as_str().and_then(|s| s.parse::<usize>().ok()) else {
+            continue;
+        };
+        if matches!(r["status"].as_u64(), Some(429 | 503)) && (1..=so_yeu_cau).contains(&i) {
+            lai.push(i - 1);
+            let h = &r["headers"]["Retry-After"];
+            cho = cho.max(
+                h.as_str()
+                    .and_then(|x| x.trim().parse().ok())
+                    .or(h.as_u64())
+                    .unwrap_or(2),
+            );
+        }
+    }
+    (lai, cho.min(30))
 }
 
 impl GraphClient {
@@ -191,14 +214,30 @@ impl GraphClient {
     /// Writes the same fields to up to [`TOI_DA_LO`] orders in one `$batch`; only the fields in
     /// `body` change. One outcome per id. A failure of the whole call is every order's.
     pub async fn sua_lo(&self, n: &Nguon, ids: &[String], body: &str) -> Vec<Result<(), String>> {
-        let yc = body_batch(n, ids, body);
-        match self
-            .get_json(YeuCau::post("/$batch", &yc).scope(SCOPE_GHI))
-            .await
-        {
-            Ok(js) => doc_batch(&js, ids.len()),
-            Err(e) => ids.iter().map(|_| Err(e.msg())).collect(),
+        let gui = |ids: &[String]| {
+            let yc = body_batch(n, ids, body);
+            async move {
+                self.get_json(YeuCau::post("/$batch", &yc).scope(SCOPE_GHI))
+                    .await
+            }
+        };
+        let js = match gui(ids).await {
+            Ok(js) => js,
+            Err(e) => return ids.iter().map(|_| Err(e.msg())).collect(),
+        };
+        let mut kq = doc_batch(&js, ids.len());
+        // The orders Graph throttled get one more try, after the wait it asked for.
+        let (lai, cho) = can_thu_lai(&js, ids.len());
+        if !lai.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_secs(cho)).await;
+            let ids2: Vec<String> = lai.iter().map(|i| ids[*i].clone()).collect();
+            if let Ok(js2) = gui(&ids2).await {
+                for (i, k) in lai.iter().zip(doc_batch(&js2, ids2.len())) {
+                    kq[*i] = k;
+                }
+            }
         }
+        kq
     }
 
     /// Adds one attachment to an order. `ten` must not clash with an existing attachment.
@@ -531,5 +570,15 @@ mod tests {
         assert!(ra[2].is_err(), "no answer is a failure");
         assert!(doc_batch(r#"{"responses":[{"id":"1","status":429}]}"#, 1)[0].is_err());
         assert!(doc_batch("không phải JSON", 1)[0].is_err());
+    }
+
+    #[test]
+    fn throttled_requests_are_found_with_the_longest_wait_capped() {
+        let js = r#"{"responses":[{"id":"1","status":200},{"id":"2","status":429,"headers":{"Retry-After":"7"}},{"id":"3","status":503,"headers":{"Retry-After":"99"}},{"id":"4","status":429}]}"#;
+        assert_eq!(can_thu_lai(js, 4), (vec![1, 2, 3], 30));
+        assert_eq!(
+            can_thu_lai(r#"{"responses":[{"id":"1","status":200}]}"#, 1),
+            (vec![], 0)
+        );
     }
 }

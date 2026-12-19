@@ -11,6 +11,7 @@ use teams_graph::edit_order::{GiaTriSua, body_sua_don, kiem_tra};
 use teams_graph::ghi::TOI_DA_LO;
 use teams_graph::models::CotList;
 use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::song_song::chay_song_song;
 use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
 
 /// Same cap as `ids` of a query.
@@ -57,14 +58,19 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         if let Some(sai) = kiem_tra(c, &moi) {
             return Err(sai);
         }
+        if c.bat_buoc && la_trong(&moi) {
+            return Err(format!("Cột `{}` bắt buộc, không để trống được", c.tieu_de));
+        }
         doi.push((c, moi));
     }
     let body = body_sua_don(&doi.iter().map(|(c, v)| (*c, v)).collect::<Vec<_>>());
 
     let mut loi: Vec<Value> = Vec::new();
     let mut duoc: Vec<String> = Vec::new();
-    for id in &ids {
-        match rt.block_on(co_quyen_sua(&gc, nguon, id)) {
+    // Up to 8 right checks at once.
+    let fs: Vec<_> = ids.iter().map(|id| co_quyen_sua(&gc, nguon, id)).collect();
+    for (id, kq) in ids.iter().zip(rt.block_on(chay_song_song(fs, 8))) {
+        match kq {
             Ok(true) => duoc.push(id.clone()),
             Ok(false) => loi.push(json!({"id": id, "ly_do": "Không có quyền sửa đơn này"})),
             Err(e) => {
@@ -94,11 +100,26 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
     }))
 }
 
+/// Nothing to write: the field would end up empty.
+fn la_trong(v: &GiaTriSua) -> bool {
+    match v {
+        GiaTriSua::Trong | GiaTriSua::So(None) | GiaTriSua::Ngay(None) => true,
+        GiaTriSua::Chu(s) => s.trim().is_empty(),
+        GiaTriSua::NhieuChu(d) | GiaTriSua::Nguoi(d) => d.is_empty(),
+        GiaTriSua::Bool(_) | GiaTriSua::So(Some(_)) | GiaTriSua::Ngay(Some(_)) => false,
+    }
+}
+
 /// The ids, as text, without repeats; 1 to 500.
 fn doc_ids(v: &Value) -> Result<Vec<String>, String> {
     let loi = || format!("`ids` phải là danh sách từ 1 đến {TOI_DA_ID} mã đơn");
+    let arr = v.as_array().ok_or_else(loi)?;
+    if arr.is_empty() || arr.len() > TOI_DA_ID {
+        return Err(loi());
+    }
+    let mut thay = std::collections::HashSet::new();
     let mut ds: Vec<String> = Vec::new();
-    for x in v.as_array().ok_or_else(loi)? {
+    for x in arr {
         let id = match x {
             Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
             Value::Number(n) => n.to_string(),
@@ -107,12 +128,9 @@ fn doc_ids(v: &Value) -> Result<Vec<String>, String> {
         if !id.chars().all(|c| c.is_ascii_digit()) {
             return Err(format!("Mã đơn `{id}` không hợp lệ"));
         }
-        if !ds.contains(&id) {
+        if thay.insert(id.clone()) {
             ds.push(id);
         }
-    }
-    if ds.is_empty() || ds.len() > TOI_DA_ID {
-        return Err(loi());
     }
     Ok(ds)
 }

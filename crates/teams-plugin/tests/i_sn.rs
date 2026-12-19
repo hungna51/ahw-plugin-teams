@@ -14,7 +14,8 @@ const COT_GRAPH: &str = r#"{"value":[
   {"name":"TT","displayName":"Trạng thái","choice":{"choices":["X","Y"]}},
   {"name":"DK","displayName":"Độ khó","number":{}},
   {"name":"GHI","displayName":"Ghi chú","text":{"allowMultipleLines":true}},
-  {"name":"NHAN","displayName":"Nhãn","choice":{"choices":["a","b","c"],"allowMultiple":true}}
+  {"name":"NHAN","displayName":"Nhãn","choice":{"choices":["a","b","c"],"allowMultiple":true}},
+  {"name":"BB","displayName":"Bắt buộc","required":true,"text":{}}
 ]}"#;
 
 /// What the account may do with order `id`: every right, or none.
@@ -256,4 +257,52 @@ fn i_sn_07_the_batch_is_all_or_nothing_for_the_call_and_every_order_of_a_lost_ba
     let v = run(&rig, &sv, json!({"ids": ["7", "8"], "o": {"TT": "X"}}));
     assert!(v["da_sua"].as_array().unwrap().is_empty());
     assert_eq!(v["loi"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn i_sn_08_a_required_column_cannot_be_emptied() {
+    let (sv, rig) = start(vec![tat_ca_quyen(), ok(1)]);
+    for v in [json!(null), json!("  ")] {
+        let e = loi(&rig, &sv, json!({"ids": ["7"], "o": {"BB": v}}));
+        assert!(e.contains("bắt buộc"), "{e}");
+    }
+    assert!(lo(&sv).is_empty());
+    run(&rig, &sv, json!({"ids": ["7"], "o": {"BB": "có"}}));
+    assert_eq!(lo(&sv)[0]["requests"][0]["body"], json!({"BB": "có"}));
+}
+
+#[test]
+fn i_sn_09_a_throttled_order_is_tried_once_more_after_the_wait() {
+    let (sv, rig) = start(vec![
+        tat_ca_quyen(),
+        route(
+            BATCH,
+            "200 OK",
+            json!({"responses": [
+                {"id": "1", "status": 200, "body": {}},
+                {"id": "2", "status": 429, "headers": {"Retry-After": "0"}, "body": {}},
+            ]}),
+        )
+        .once(),
+        ok(1),
+    ]);
+    let v = run(&rig, &sv, json!({"ids": ["7", "8"], "o": {"TT": "X"}}));
+    assert_eq!(ids(&v, "da_sua"), ["7", "8"]);
+    let b = lo(&sv);
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[1]["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        b[1]["requests"][0]["url"],
+        "/sites/s1/lists/l1/items/8/fields"
+    );
+}
+
+#[test]
+fn i_sn_10_repeated_ids_count_once_and_the_cap_is_on_the_list_as_sent() {
+    let (sv, rig) = start(vec![tat_ca_quyen(), ok(1)]);
+    let v = run(&rig, &sv, json!({"ids": ["7", 7, "7"], "o": {"TT": "X"}}));
+    assert_eq!(ids(&v, "da_sua"), ["7"]);
+    let tat: Vec<&str> = vec!["1"; 501];
+    let e = loi(&rig, &sv, json!({"ids": tat, "o": {"TT": "X"}}));
+    assert!(e.contains("ids"), "{e}");
 }
