@@ -5,7 +5,7 @@ mod support;
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::hanh_dong::{raw, token_ok};
 use support::{FakeServer, MemStore, Rig, Route, route};
 use teams_graph::cau_hinh::CauHinh;
@@ -375,4 +375,110 @@ fn kho_dong_bo_command_prints_the_contract() {
     assert_eq!(out["con_nua"], false);
     assert_eq!(out["dang_lap"], false);
     assert!(out["cap_nhat"].is_string());
+}
+
+/// KD-14: a page that is still in flight when the budget ends is dropped unsaved.
+#[tokio::test]
+async fn kd_14_slow_page_is_dropped_at_the_budget() {
+    let d = tempfile::tempdir().unwrap();
+    let s = sv(vec![
+        route(DELTA, "200 OK", trang(vec![don(1, "Z-1", "")], None))
+            .header("X-Delay-Ms", "3000")
+            .once(),
+        route(DELTA, "200 OK", trang(vec![don(1, "Z-1", "")], None)),
+    ]);
+    let t = Instant::now();
+    let kq = dong_bo(
+        &client(&s),
+        d.path(),
+        &nguon(&s.url),
+        "AI",
+        Duration::from_millis(400),
+    )
+    .await
+    .unwrap();
+    assert!(
+        t.elapsed() < Duration::from_millis(2800),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(
+        kq.con_nua && kq.dang_lap && kq.so_don == 0 && !kq.cu,
+        "{kq:?}"
+    );
+    assert_eq!(chay(&s, d.path()).await.unwrap().so_don, 1);
+}
+
+/// Stale shadow: changing the role columns drops a half-built shadow.
+#[tokio::test]
+async fn kd_11_shadow_dies_with_a_rebuild() {
+    let d = tempfile::tempdir().unwrap();
+    let s = sv(vec![
+        route(DELTA, "410 Gone", json!({})).contains("token=d1"),
+        route(DELTA, "200 OK", trang(vec![don(1, "Z-1", "")], None))
+            .contains("$expand")
+            .once(),
+        route(
+            DELTA,
+            "200 OK",
+            trang(vec![don(7, "Z-7", "")], Some(&lien_ket("p2"))),
+        )
+        .contains("$expand")
+        .once(),
+        route(DELTA, "500 Internal Server Error", json!({})).contains("token=p2"),
+    ]);
+    chay(&s, d.path()).await.unwrap();
+    assert!(chay(&s, d.path()).await.unwrap().cu);
+    let mut k = kho(d.path(), &s.url);
+    let bong = format!("{}#", k.khoa());
+    assert!(k.meta_khoa(&bong).unwrap().is_some());
+    assert!(k.meta_bong().unwrap().is_some());
+    let mut vai = nguon(&s.url).vai;
+    vai.remove(&Vai::ChuY);
+    let mut k = Kho::mo(d.path(), "l1", "N1", "AI", &vai).unwrap();
+    assert!(
+        k.meta_khoa(&bong).unwrap().is_none(),
+        "stale shadow is gone"
+    );
+}
+
+/// Errors that are not offline/throttle/5xx reach the caller; they are not `cu`.
+#[tokio::test]
+async fn kd_12_other_errors_are_reported() {
+    let d = tempfile::tempdir().unwrap();
+    let s = sv(vec![
+        route(DELTA, "200 OK", trang(vec![don(1, "Z-1", "")], None))
+            .contains("$expand")
+            .once(),
+        route(
+            DELTA,
+            "400 Bad Request",
+            json!({"error": {"message": "bad"}}),
+        )
+        .contains("token=d1"),
+    ]);
+    chay(&s, d.path()).await.unwrap();
+    let loi = chay(&s, d.path()).await.unwrap_err();
+    assert!(loi.contains("400"), "{loi}");
+    assert_eq!(kho(d.path(), &s.url).trang_thai().unwrap().so_don, 1);
+}
+
+/// A person whose name has a comma stays one person.
+#[tokio::test]
+async fn kd_09_name_with_a_comma_stays_whole() {
+    let d = tempfile::tempdir().unwrap();
+    let mut it = don(1, "Z-1", "");
+    it["fields"]["NCLookupId"] = json!(["16", "15"]);
+    let s = sv(vec![
+        route(
+            "GET /v1.0/sites/s1/lists/uil/items/16",
+            "200 OK",
+            json!({"id": "16", "fields": {"Title": "Lê, Thị B"}}),
+        ),
+        route(DELTA, "200 OK", trang(vec![it], None)),
+    ]);
+    chay(&s, d.path()).await.unwrap();
+    let mut k = kho(d.path(), &s.url);
+    let b = k.lay(1).unwrap().unwrap();
+    assert_eq!(b.nguoi_check, "Lê, Thị B\nNguyễn Văn A");
 }

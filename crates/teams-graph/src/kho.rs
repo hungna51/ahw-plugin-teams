@@ -313,6 +313,10 @@ impl Kho {
         if !dung(&cu) || cu.as_ref().is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let cu = doc_meta(&tx, &khoa)?;
+            // A shadow built under the old roles or fold would swap in stale rows.
+            let bong = format!("{khoa}{HAU_TO_BONG}");
+            tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&bong])?;
+            tx.execute("DELETE FROM kho_meta WHERE khoa = ?1", [&bong])?;
             if dung(&cu) {
                 if cu.is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
                     tinh_lai_tim(&tx, &khoa)?;
@@ -414,6 +418,23 @@ impl Kho {
                 .query_row(
                     "SELECT delta, trang_thai FROM kho_meta WHERE khoa = ?1",
                     [khoa],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+
+    /// Link and state of this key's shadow, only if it was built under the same roles and
+    /// versions as the live store; any other shadow is stale and counts as absent.
+    pub fn meta_bong(&mut self) -> Result<Option<(Option<String>, String)>, String> {
+        self.thu_lai(|k| {
+            let bong = format!("{}{HAU_TO_BONG}", k.khoa);
+            Ok(k.conn
+                .query_row(
+                    "SELECT b.delta, b.trang_thai FROM kho_meta b JOIN kho_meta a ON a.khoa = ?1 \
+                     WHERE b.khoa = ?2 AND b.vai = a.vai AND b.phien_ban = a.phien_ban \
+                     AND b.phien_ban_bo_dau = a.phien_ban_bo_dau",
+                    [&k.khoa, &bong],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?)

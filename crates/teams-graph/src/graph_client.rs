@@ -181,7 +181,7 @@ impl GraphClient {
         .await
         .map_err(|e| match e {
             LoiToken::CanDangNhapLai => LoiTeams::CanDangNhapLai(self.tai_khoan.nhan.clone()),
-            LoiToken::Khac(s) => LoiTeams::ThongThuong(format!(
+            LoiToken::Khac(s) => LoiTeams::TamThoi(format!(
                 "Không lấy được quyền `{scope}` cho tài khoản `{}`: {s}",
                 self.tai_khoan.nhan
             )),
@@ -246,7 +246,7 @@ impl GraphClient {
             let res = req
                 .send()
                 .await
-                .map_err(|e| LoiTeams::ThongThuong(format!("Lỗi kết nối Graph: {e}")))?;
+                .map_err(|e| LoiTeams::TamThoi(format!("Lỗi kết nối Graph: {e}")))?;
             let tu_choi = matches!(
                 res.status(),
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
@@ -283,7 +283,12 @@ impl GraphClient {
         }
         let ly_do = ma.canonical_reason().unwrap_or("");
         let than = res.text().await.unwrap_or_default();
-        Err(LoiTeams::ThongThuong(format!(
+        let loi = if ma.is_server_error() {
+            LoiTeams::TamThoi
+        } else {
+            LoiTeams::ThongThuong
+        };
+        Err(loi(format!(
             "Graph {}: {}",
             ma.as_u16(),
             doc_loi_graph(&than, ly_do)

@@ -4,7 +4,9 @@ use crate::chat::{doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
 use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use crate::models::{CotList, DonTeams, LoiTeams, TepDinhKem, ThoList, TinNhan};
 use crate::nguon::Nguon;
-use crate::parse_graph::{doc_cot, doc_danh_sach, doc_toan_bo, id_nguoi_can, tim_list_nguoi};
+use crate::parse_graph::{
+    doc_cot, doc_danh_sach, doc_nguoi, doc_toan_bo, id_nguoi_can, ten_nguoi_cot, tim_list_nguoi,
+};
 use serde_json::Value;
 
 const NOMETADATA: &str = "application/json;odata=nometadata";
@@ -103,6 +105,14 @@ pub struct DanhSachSite {
     pub web_url: String,
 }
 
+/// One item as the order store reads it.
+pub struct DongKho {
+    pub id: String,
+    pub ma: String,
+    /// People per requested column, in the order of the request.
+    pub nguoi: Vec<Vec<String>>,
+}
+
 /// The columns of a source's list and its orders.
 pub struct DanhSach {
     pub cots: Vec<CotList>,
@@ -156,6 +166,55 @@ impl GraphClient {
             cots: doc_cot(&t.cot),
             don: doc_toan_bo(&t, &n.cot_chinh()),
         })
+    }
+
+    /// For the order store: per item of `dong` its `ID`, `Title` and, for each column of
+    /// `cot_nguoi`, the people one by one (not joined).
+    pub async fn doc_dong_kho(
+        &self,
+        n: &Nguon,
+        dong: Vec<String>,
+        cot_nguoi: &[&str],
+    ) -> Result<Vec<DongKho>, LoiTeams> {
+        let cot = self
+            .get_json(YeuCau::get(&format!(
+                "/sites/{}/lists/{}/columns",
+                n.site_id, n.list_id
+            )))
+            .await?;
+        let mut t = ThoList {
+            cot,
+            nguoi: Vec::new(),
+            dong,
+        };
+        t.nguoi = self.tai_nguoi(&n.site_id, &t).await?;
+        let mut ten = std::collections::HashMap::new();
+        for trang in &t.nguoi {
+            ten.extend(doc_nguoi(trang));
+        }
+        let tra = |id: &str| ten.get(id).cloned().unwrap_or_else(|| format!("#{id}"));
+        let mut kq = Vec::new();
+        for trang in &t.dong {
+            let v: Value = serde_json::from_str(trang).unwrap_or_default();
+            for it in v["value"].as_array().into_iter().flatten() {
+                let Some(f) = it["fields"].as_object() else {
+                    continue;
+                };
+                kq.push(DongKho {
+                    id: it["id"].as_str().unwrap_or("").to_string(),
+                    ma: f
+                        .get("Title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    nguoi: cot_nguoi
+                        .iter()
+                        .map(|c| ten_nguoi_cot(f, c, &tra))
+                        .collect(),
+                });
+            }
+        }
+        Ok(kq)
     }
 
     /// The orders in pages of list items (`{"value": [...]}`), as `tai_danh_sach` reads them.

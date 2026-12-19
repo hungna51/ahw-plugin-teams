@@ -13,13 +13,15 @@ pub enum LoiTeams {
     QuaTai(u64),
     /// The delta link is too old (HTTP 410): read the whole list again.
     DeltaHetHan,
+    /// Connection failure, token endpoint trouble or a Graph 5xx: try again later.
+    TamThoi(String),
     ThongThuong(String),
 }
 
 impl LoiTeams {
     pub fn msg(&self) -> String {
         match self {
-            LoiTeams::DonDaDoi(s) | LoiTeams::ThongThuong(s) => s.clone(),
+            LoiTeams::DonDaDoi(s) | LoiTeams::ThongThuong(s) | LoiTeams::TamThoi(s) => s.clone(),
             LoiTeams::CanDangNhapLai(nhan) => format!("Tài khoản `{nhan}` cần đăng nhập lại"),
             LoiTeams::DeltaHetHan => "Mốc thay đổi của danh sách đã hết hạn".to_string(),
             LoiTeams::QuaTai(giay) => {

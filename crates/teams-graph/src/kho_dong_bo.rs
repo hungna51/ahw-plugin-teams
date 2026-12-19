@@ -46,7 +46,10 @@ fn lay_khoa(thu_muc: &Path, khoa: &str) -> Result<Option<Connection>, String> {
 enum Loai {
     DangNhap,
     KhongThay,
+    /// Offline, throttled or Graph down: keep the store, say it is old.
     Mang,
+    /// Anything else (400, bad data): the caller must see it.
+    Khac(String),
 }
 
 fn phan_loai(e: &LoiTeams) -> Loai {
@@ -56,8 +59,9 @@ fn phan_loai(e: &LoiTeams) -> Loai {
             Loai::DangNhap
         }
         LoiTeams::ThongThuong(m) if m.starts_with("Graph 404") => Loai::KhongThay,
-        // Connection failure, 429, 5xx: keep the store and say it is old.
-        _ => Loai::Mang,
+        // 410 reaches here only after the retry cap.
+        LoiTeams::QuaTai(_) | LoiTeams::TamThoi(_) | LoiTeams::DeltaHetHan => Loai::Mang,
+        e => Loai::Khac(e.msg()),
     }
 }
 
@@ -93,17 +97,18 @@ async fn doc_trang(
         return Ok((Vec::new(), xoa));
     }
     let chu_y = n.vai.get(&Vai::ChuY);
+    let cot = |v: Vai| n.vai.get(&v).map(String::as_str).unwrap_or("");
     // shortcut: columns and people are read again for every page; cache them per round if a
     // list ever has more than a few dozen pages.
-    let ds = gc.doc_dong(n, vec![trang.to_string()]).await?;
-    let ten = |s: &str| -> Vec<String> {
-        s.split(", ")
-            .map(str::to_string)
-            .filter(|t| !t.is_empty())
-            .collect()
-    };
+    let ds = gc
+        .doc_dong_kho(
+            n,
+            vec![trang.to_string()],
+            &[cot(Vai::NguoiLam), cot(Vai::NguoiCheck)],
+        )
+        .await?;
     let mut lo = Vec::new();
-    for d in ds.don {
+    for d in ds {
         let Ok(id) = d.id.parse::<i64>() else {
             continue;
         };
@@ -115,12 +120,8 @@ async fn doc_trang(
             .zip(chu_y)
             .and_then(|(it, c)| it["fields"][c.as_str()].as_str())
             .unwrap_or("");
-        let (nl, nc) = (ten(&d.trien_khai), ten(&d.check));
-        let (nl, nc): (Vec<&str>, Vec<&str>) = (
-            nl.iter().map(String::as_str).collect(),
-            nc.iter().map(String::as_str).collect(),
-        );
-        lo.push(BanGhi::moi(id, &d.title, &nl, &nc, ghi_chu, sua));
+        let ten = |i: usize| -> Vec<&str> { d.nguoi[i].iter().map(String::as_str).collect() };
+        lo.push(BanGhi::moi(id, &d.ma, &ten(0), &ten(1), ghi_chu, sua));
     }
     Ok((lo, xoa))
 }
@@ -157,7 +158,7 @@ pub async fn dong_bo(
     let mut dich = real;
     if san_sang {
         let bong = format!("{dich}#");
-        if let Some((l, _)) = kho.meta_khoa(&bong)? {
+        if let Some((l, _)) = kho.meta_bong()? {
             (dich, link) = (bong, l);
         } else if link.is_none() {
             dich = kho.mo_bong()?;
@@ -171,12 +172,18 @@ pub async fn dong_bo(
     );
     let mut lan_410 = 0;
     loop {
-        if Instant::now() >= han {
+        let con_lai = han.saturating_duration_since(Instant::now());
+        if con_lai.is_zero() {
             return ket_qua(&mut kho, true, false, false);
         }
         let url = link.clone().unwrap_or_else(|| dau.clone());
-        let trang = match gc.get_json(YeuCau::get(&url)).await {
-            Ok(t) => t,
+        // The budget also bounds a page in flight: a slow page is dropped unsaved, not waited for.
+        let doc = match tokio::time::timeout(con_lai, doc_mot_trang(gc, n, &url)).await {
+            Ok(r) => r,
+            Err(_) => return ket_qua(&mut kho, true, false, false),
+        };
+        let (sau, delta, lo, xoa) = match doc {
+            Ok(r) => r,
             Err(LoiTeams::DeltaHetHan) if lan_410 < LAN_410_TOI_DA => {
                 lan_410 += 1;
                 link = None;
@@ -197,15 +204,7 @@ pub async fn dong_bo(
                         n.ten
                     ));
                 }
-            },
-        };
-        let (sau, delta) = crate::delta::lien_ket(&trang);
-        let (lo, xoa) = match doc_trang(gc, n, &trang).await {
-            Ok(r) => r,
-            Err(e) => match phan_loai(&e) {
-                Loai::Mang => return ket_qua(&mut kho, false, true, false),
-                Loai::DangNhap => return Err("Cần đăng nhập lại.".to_string()),
-                Loai::KhongThay => return Err(e.msg()),
+                Loai::Khac(m) => return Err(m),
             },
         };
         let xong = sau.is_none();
@@ -223,4 +222,14 @@ pub async fn dong_bo(
         }
         link = sau;
     }
+}
+
+type Trang = (Option<String>, Option<String>, Vec<BanGhi>, Vec<i64>);
+
+/// One delta page: the request and its rows. Nothing is saved here.
+async fn doc_mot_trang(gc: &GraphClient, n: &Nguon, url: &str) -> Result<Trang, LoiTeams> {
+    let trang = gc.get_json(YeuCau::get(url)).await?;
+    let (sau, delta) = crate::delta::lien_ket(&trang);
+    let (lo, xoa) = doc_trang(gc, n, &trang).await?;
+    Ok((sau, delta, lo, xoa))
 }
