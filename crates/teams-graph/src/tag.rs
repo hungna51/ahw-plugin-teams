@@ -163,7 +163,8 @@ pub fn mac_dinh(
                 v.push(that(&g));
             }
         }
-        v.dedup();
+        let mut thay = std::collections::HashSet::new();
+        v.retain(|x| thay.insert(x.clone()));
         moi(&ten, &tt.ten, LocCot::GiaTri(v), &mut ds);
     }
     ds
@@ -430,7 +431,7 @@ fn kiem_mau(m: &str) -> Result<(), String> {
     }
 }
 
-fn tim_tag<'a>(hien: &'a [Tag], ten: &str) -> Result<&'a Tag, String> {
+pub fn tim_tag<'a>(hien: &'a [Tag], ten: &str) -> Result<&'a Tag, String> {
     hien.iter()
         .find(|t| k(&t.ten) == k(ten))
         .ok_or_else(|| format!("Không có tag `{ten}`"))
