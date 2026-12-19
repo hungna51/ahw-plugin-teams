@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use teams_graph::bieu_mau::{Cot, bieu_mau_tai};
 use teams_graph::che_do_luu::SoLuu;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
+use teams_graph::song_song::chay_song_song;
 use teams_graph::tag::{self, BO_MAC_DINH, MAU, Rieng, SoTag, Tag, doc_bo};
 use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
 use teams_graph::truy_van::{BoBa, CtxXml, LocCot, viewxml};
@@ -75,8 +76,11 @@ pub(crate) fn chon_tag(
     if ten.is_empty() {
         return Ok(None);
     }
-    let (_, hien, _, _) = nap(n, nhan, cots, thu_muc);
-    tag::chon(&hien, &ten)
+    let (_, hien, _, loi_tep) = nap(n, nhan, cots, thu_muc);
+    tag::chon(&hien, &ten).map_err(|e| match loi_tep {
+        Some(l) => format!("{e} (không đọc được tag đã lưu: {l})"),
+        None => e,
+    })
 }
 
 /// One order-count query per tag, over the current view only (no search, no Filters): the
@@ -102,22 +106,40 @@ fn dem(
         trang_thai: n.cot(Vai::TrangThai),
         xong: &xong,
     };
-    let mut ra = Map::new();
+    let mut xs: Vec<Result<String, String>> = Vec::new();
     for t in hien {
         ba.tag = t.loc.clone().map(|l| (t.cot.clone(), vec![l]));
-        let dem = viewxml(&ba, &["ID".to_string()], cots, &ctx, 1).and_then(|xml| {
-            let tr = rt
-                .block_on(gc.doc_trang_xem(n, &xml, ""))
-                .map_err(|e| e.msg())?;
-            Ok(tr.tong.unwrap_or(tr.dong.len()))
-        });
-        match dem {
-            Ok(c) => ra.insert(t.ten.clone(), json!(c)),
+        xs.push(viewxml(&ba, &["ID".to_string()], cots, &ctx, 1));
+    }
+    // Up to 8 counts at once; each tag is its own aggregate query (see the contract).
+    let fs: Vec<_> = xs
+        .iter()
+        .map(|x| async move {
+            match x {
+                Ok(xml) => gc.doc_trang_xem(n, xml, "").await.map_err(|e| e.msg()),
+                Err(e) => Err(e.clone()),
+            }
+        })
+        .collect();
+    let kq = rt.block_on(chay_song_song(fs, 8));
+    let mut ra = Map::new();
+    for (t, k) in hien.iter().zip(kq) {
+        let v = match k {
+            Ok(tr) => match tr.tong {
+                Some(c) => json!(c),
+                // No rows means no order matches; rows without a count is not a zero.
+                None if tr.dong.is_empty() => json!(0),
+                None => {
+                    ghi_chu.push(format!("Tag `{}`: SharePoint không báo số đếm", t.ten));
+                    Value::Null
+                }
+            },
             Err(e) => {
                 ghi_chu.push(format!("Tag `{}`: {e}", t.ten));
-                ra.insert(t.ten.clone(), Value::Null)
+                Value::Null
             }
         };
+        ra.insert(t.ten.clone(), v);
     }
     Ok((ra, ghi_chu))
 }
@@ -183,7 +205,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         }
         "an" => {
             let ten = chu("ten").unwrap_or_default();
-            let la_mac_dinh = hien.iter().any(|t| t.ten == ten && t.mac_dinh());
+            let la_mac_dinh = tag::tim_tag(&hien, &ten).is_ok_and(Tag::mac_dinh);
             r.an_xoa(&hien, &ten)?;
             ghi(r.clone())?;
             thong_bao = format!("Đã {} tag `{ten}`.", if la_mac_dinh { "ẩn" } else { "xóa" });

@@ -452,3 +452,39 @@ fn i_tg_11_a_cursor_belongs_to_the_tag_it_came_from() {
     assert!(e.contains("con_tro"), "{e}");
     don(&rig, &sv, json!({"tag": ["Một"], "lo": 3, "con_tro": ct}));
 }
+
+#[test]
+fn i_tg_12_a_corrupt_tag_file_is_named_when_a_tag_is_not_found() {
+    let (sv, rig) = start(vec![dem_7()]);
+    std::fs::write(rig.data().join("tag.json"), "{hỏng").unwrap();
+    let e = loi(
+        &rig,
+        &sv,
+        &["tab", "don"],
+        &json!({"inputs": {"nguon": "N1"}, "truy_van": {"tag": ["Dễ"]}}),
+    );
+    assert!(e.contains("Không có tag") && e.contains("tag.json"), "{e}");
+}
+
+#[test]
+fn i_tg_13_a_count_sharepoint_did_not_send_is_null_and_no_rows_is_zero() {
+    let (sv, rig) = start(vec![route(
+        RENDER,
+        "200 OK",
+        json!({"Row": [{"ID": "1", "Title": "x"}]}),
+    )]);
+    let v = tag(&rig, &sv, json!({"thao_tac": "dem"}));
+    assert!(v["dem"]["Một"].is_null(), "{v}");
+    assert!(v["ghi_chu"][0].as_str().unwrap().contains("số đếm"));
+    let (sv, rig) = start(vec![route(RENDER, "200 OK", json!({"Row": []}))]);
+    let v = tag(&rig, &sv, json!({"thao_tac": "dem"}));
+    assert_eq!(v["dem"]["Một"], json!(0));
+}
+
+#[test]
+fn i_tg_14_hiding_takes_the_tag_the_name_finds_not_the_exact_spelling() {
+    let (sv, rig) = start(vec![]);
+    let v = tag(&rig, &sv, json!({"thao_tac": "an", "ten": "quá HẠN"}));
+    assert!(v["thong_bao"].as_str().unwrap().contains("ẩn"), "{v}");
+    assert_eq!(v["an"], json!(["Quá hạn"]));
+}
