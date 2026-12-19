@@ -151,14 +151,15 @@ async fn kd_09_full_sync_reads_all_pages() {
         (5, false, false, false)
     );
     assert!(kq.cap_nhat.is_some());
-    let k = kho(d.path(), &s.url);
+    let mut k = kho(d.path(), &s.url);
     let b = k.lay(3).unwrap().unwrap();
     assert_eq!(
         (b.ma.as_str(), b.nguoi_lam.as_str()),
         ("Z-3", "Nguyễn Văn A")
     );
     assert_eq!(b.chu_y, "lưu ý");
-    let (delta, tt) = k.meta_khoa(k.khoa()).unwrap().unwrap();
+    let kh = k.khoa().to_owned();
+    let (delta, tt) = k.meta_khoa(&kh).unwrap().unwrap();
     assert_eq!(tt, "san_sang");
     assert!(delta.unwrap().ends_with("token=d1"));
     let dau = s
@@ -221,11 +222,12 @@ async fn kd_10_delta_upserts_and_removes() {
     chay(&s, d.path()).await.unwrap();
     let kq = chay(&s, d.path()).await.unwrap();
     assert_eq!((kq.so_don, kq.dang_lap), (2, false));
-    let k = kho(d.path(), &s.url);
+    let mut k = kho(d.path(), &s.url);
     assert!(k.lay(1).unwrap().is_none());
     assert_eq!(k.lay(2).unwrap().unwrap().ma, "Z-2b");
     assert_eq!(k.lay(9).unwrap().unwrap().ma, "Z-9");
-    let (delta, _) = k.meta_khoa(k.khoa()).unwrap().unwrap();
+    let kh = k.khoa().to_owned();
+    let (delta, _) = k.meta_khoa(&kh).unwrap().unwrap();
     assert!(delta.unwrap().ends_with("token=d2"));
 }
 
@@ -264,12 +266,12 @@ async fn kd_11_gone_resyncs_and_keeps_old_rows_meanwhile() {
     let kq = chay(&s, d.path()).await.unwrap();
     assert!(kq.cu && !kq.dang_lap, "old copy still serves: {kq:?}");
     assert_eq!(kq.so_don, 2);
-    let k = kho(d.path(), &s.url);
+    let mut k = kho(d.path(), &s.url);
     assert!(k.lay(1).unwrap().is_some(), "old rows stay searchable");
     assert!(k.lay(7).unwrap().is_none(), "shadow rows are not live yet");
     let kq = chay(&s, d.path()).await.unwrap();
     assert_eq!((kq.so_don, kq.dang_lap, kq.cu), (2, false, false));
-    let k = kho(d.path(), &s.url);
+    let mut k = kho(d.path(), &s.url);
     assert!(
         k.lay(1).unwrap().is_none() && k.lay(7).unwrap().is_some() && k.lay(8).unwrap().is_some()
     );

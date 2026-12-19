@@ -501,7 +501,6 @@ impl Kho {
             Ok(tx.commit()?)
         })
     }
-    }
 
     pub fn trang_thai(&mut self) -> Result<TrangThai, String> {
         self.thu_lai(|k| {

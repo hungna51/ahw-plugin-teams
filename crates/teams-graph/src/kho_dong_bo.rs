@@ -125,7 +125,7 @@ async fn doc_trang(
     Ok((lo, xoa))
 }
 
-fn ket_qua(kho: &Kho, con_nua: bool, cu: bool, dang_chay_khac: bool) -> Result<KetQua, String> {
+fn ket_qua(kho: &mut Kho, con_nua: bool, cu: bool, dang_chay_khac: bool) -> Result<KetQua, String> {
     let tt = kho.trang_thai()?;
     Ok(KetQua {
         so_don: tt.so_don,
@@ -149,13 +149,12 @@ pub async fn dong_bo(
     let han = Instant::now() + toi_da;
     let mut kho = Kho::mo(thu_muc, &n.list_id, &n.ten, tai_khoan, &n.vai)?;
     let Some(_khoa) = lay_khoa(thu_muc, kho.khoa())? else {
-        return ket_qua(&kho, false, false, true);
+        return ket_qua(&mut kho, false, false, true);
     };
-    let (mut link, tt) = kho
-        .meta_khoa(kho.khoa())?
-        .unwrap_or((None, "dang_lap".into()));
+    let real = kho.khoa().to_string();
+    let (mut link, tt) = kho.meta_khoa(&real)?.unwrap_or((None, "dang_lap".into()));
     let san_sang = tt == "san_sang";
-    let mut dich = kho.khoa().to_string();
+    let mut dich = real;
     if san_sang {
         let bong = format!("{dich}#");
         if let Some((l, _)) = kho.meta_khoa(&bong)? {
@@ -173,7 +172,7 @@ pub async fn dong_bo(
     let mut lan_410 = 0;
     loop {
         if Instant::now() >= han {
-            return ket_qua(&kho, true, false, false);
+            return ket_qua(&mut kho, true, false, false);
         }
         let url = link.clone().unwrap_or_else(|| dau.clone());
         let trang = match gc.get_json(YeuCau::get(&url)).await {
@@ -190,7 +189,7 @@ pub async fn dong_bo(
                 continue;
             }
             Err(e) => match phan_loai(&e) {
-                Loai::Mang => return ket_qua(&kho, false, true, false),
+                Loai::Mang => return ket_qua(&mut kho, false, true, false),
                 Loai::DangNhap => return Err("Cần đăng nhập lại.".to_string()),
                 Loai::KhongThay => {
                     return Err(format!(
@@ -204,7 +203,7 @@ pub async fn dong_bo(
         let (lo, xoa) = match doc_trang(gc, n, &trang).await {
             Ok(r) => r,
             Err(e) => match phan_loai(&e) {
-                Loai::Mang => return ket_qua(&kho, false, true, false),
+                Loai::Mang => return ket_qua(&mut kho, false, true, false),
                 Loai::DangNhap => return Err("Cần đăng nhập lại.".to_string()),
                 Loai::KhongThay => return Err(e.msg()),
             },
@@ -220,7 +219,7 @@ pub async fn dong_bo(
             xong.then_some(luc.as_str()),
         )?;
         if xong {
-            return ket_qua(&kho, false, false, false);
+            return ket_qua(&mut kho, false, false, false);
         }
         link = sau;
     }
