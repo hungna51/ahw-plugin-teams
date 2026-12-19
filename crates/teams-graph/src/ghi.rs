@@ -154,6 +154,10 @@ impl GraphClient {
             .scope(&scope)
             .accept(NOMETADATA)
             .bytes(noi_dung);
+        let yc = YeuCau {
+            timeout_giay: Some(300),
+            ..yc
+        };
         let v = doc(&self.get_json(yc).await?).unwrap_or(Value::Null);
         Ok(TepDinhKem {
             ten: v["FileName"].as_str().unwrap_or(ten).to_string(),
@@ -199,6 +203,7 @@ impl GraphClient {
         let cu = format!("/drives/{drive}/items/{muc}:/{duong}?$select=name,size,webUrl,eTag");
         if let Ok(js) = self.get_json(YeuCau::get(&cu).scope(SCOPE_GHI)).await
             && let Ok(o) = doc(&js)
+            && noi_dung.len() <= NGUONG_PHIEN
             && o["size"].as_u64() == Some(noi_dung.len() as u64)
         {
             return Ok(ra(&o));
@@ -234,22 +239,56 @@ impl GraphClient {
         let url_tai = phien["uploadUrl"]
             .as_str()
             .ok_or_else(|| loi("Graph không trả địa chỉ phiên tải lên."))?;
+        let kq = self.gui_cac_manh(url_tai, noi_dung).await;
+        if kq.is_err() {
+            // Best effort: free the session; its URL carries its own authorization.
+            let _ = self
+                .gui(YeuCau {
+                    khong_token: true,
+                    ..YeuCau::moi(Method::DELETE, url_tai)
+                })
+                .await;
+        }
+        kq
+    }
+
+    /// Sends the chunks in order, each tried up to 3 times on a transient error.
+    async fn gui_cac_manh(&self, url_tai: &str, noi_dung: &[u8]) -> Result<Value, LoiTeams> {
         let tong = noi_dung.len();
         let mut tu = 0;
         while tu < tong {
             let den = (tu + MANH_PHIEN).min(tong);
             let cr = format!("bytes {tu}-{}/{tong}", den - 1);
-            let res = self
-                .gui(YeuCau {
-                    content_range: Some(&cr),
-                    khong_token: true,
-                    ..YeuCau::moi(Method::PUT, url_tai).bytes(&noi_dung[tu..den])
-                })
-                .await?;
+            let mut lan = 0;
+            let res = loop {
+                let kq = self
+                    .gui(YeuCau {
+                        content_range: Some(&cr),
+                        khong_token: true,
+                        timeout_giay: Some(300),
+                        ..YeuCau::moi(Method::PUT, url_tai).bytes(&noi_dung[tu..den])
+                    })
+                    .await;
+                lan += 1;
+                match kq {
+                    Err(LoiTeams::QuaTai(s)) if lan < 3 => {
+                        tokio::time::sleep(std::time::Duration::from_secs(s.min(30))).await
+                    }
+                    Err(LoiTeams::TamThoi(_)) if lan < 3 => {
+                        tokio::time::sleep(std::time::Duration::from_secs(lan)).await
+                    }
+                    khac => break khac?,
+                }
+            };
             tu = den;
             if tu == tong {
+                let ma = res.status().as_u16();
                 let js = res.text().await.map_err(|e| loi(e.to_string()))?;
-                return doc(&js);
+                let v = doc(&js)?;
+                if !matches!(ma, 200 | 201) || v["webUrl"].as_str().is_none_or(str::is_empty) {
+                    return Err(loi("Phiên tải lên chưa xong: Graph không trả tệp vừa tải."));
+                }
+                return Ok(v);
             }
         }
         Err(loi("Không có dữ liệu để tải lên."))

@@ -32,6 +32,8 @@ pub struct YeuCau<'a> {
     pub content_range: Option<&'a str>,
     /// An upload-session URL carries its own authorization: no `Authorization` header.
     pub khong_token: bool,
+    /// Longer than the 120 s of the client, for a request that carries a big file.
+    pub timeout_giay: Option<u64>,
 }
 
 impl<'a> YeuCau<'a> {
@@ -46,6 +48,7 @@ impl<'a> YeuCau<'a> {
             accept: None,
             content_range: None,
             khong_token: false,
+            timeout_giay: None,
         }
     }
 
@@ -228,6 +231,9 @@ impl GraphClient {
             if !yc.khong_token {
                 req = req.bearer_auth(self.lay_access(yc.scope).await?);
             }
+            if let Some(s) = yc.timeout_giay {
+                req = req.timeout(Duration::from_secs(s));
+            }
             if let Some(cr) = yc.content_range {
                 req = req.header("Content-Range", cr);
             }
@@ -251,10 +257,9 @@ impl GraphClient {
             } else if let Some(bytes) = yc.bytes {
                 req = req.body(bytes.to_vec());
             }
-            let res = req
-                .send()
-                .await
-                .map_err(|e| LoiTeams::TamThoi(format!("Lỗi kết nối Graph: {e}")))?;
+            let res = req.send().await.map_err(|e| {
+                LoiTeams::TamThoi(format!("Lỗi kết nối Graph: {}", e.without_url()))
+            })?;
             let tu_choi = matches!(
                 res.status(),
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN

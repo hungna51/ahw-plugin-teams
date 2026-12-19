@@ -6,7 +6,7 @@ mod support;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Output, Stdio};
-use support::hanh_dong::{META, routes, token_ok};
+use support::hanh_dong::{COT, META, raw, routes, token_ok};
 use support::{FakeServer, Rig, Route, route};
 
 const FIELDS: &str = "GET /sites/A/_api/web/lists(guid'l1')/fields";
@@ -56,6 +56,12 @@ fn nen(them: Vec<Route>) -> Vec<Route> {
         "200 OK",
         muc7,
     ));
+    // A calculated column, which the window must refuse to write.
+    let cot = COT.replace(
+        r#"{"name":"teamsConversationMetadata""#,
+        r#"{"name":"CAL","displayName":"Tính","calculated":{}},{"name":"teamsConversationMetadata""#,
+    );
+    r.push(raw("GET /v1.0/sites/s1/lists/l1/columns", &cot));
     r.extend(rest_cot());
     r.extend([
         route(QUYEN, "200 OK", json!({"Low": "2147483647", "High": "2147483647"})),
@@ -319,7 +325,7 @@ fn tra_loi_phan_ung() -> Vec<Route> {
         "2",
         "id-ai",
         "Tài khoản AI",
-        "<p>đã nhận <at id=\"0\">Trần Thị B</at></p>",
+        "<p>đã nhận <at id=\"0\">Trần Thị B</at></p><attachment id=\"z\"></attachment>",
     );
     m2["reactions"] = json!([
         {"reactionType": "like", "user": {"user": {"id": "id-ai", "displayName": "Tài khoản AI"}}},
@@ -516,7 +522,7 @@ fn cs_10_reactions_set_and_unset() {
         &rig,
         &sv,
         "chat-cam-xuc",
-        json!({"don": "7", "tin": "m3", "loai": "😀", "bat": false}),
+        json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "😀", "bat": false}),
     );
     assert_eq!(
         yeu_cau(
@@ -530,7 +536,7 @@ fn cs_10_reactions_set_and_unset() {
         &rig,
         &sv,
         "chat-cam-xuc",
-        json!({"don": "7", "tin": "m3", "loai": "😀"}),
+        json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "😀"}),
     );
     assert!(e.contains("like, heart"), "{e}");
 }
@@ -560,4 +566,255 @@ fn cs_12_a_wrong_request_sends_nothing() {
         .contains("Không đọc được")
     );
     assert!(sv.requests().is_empty());
+}
+
+#[test]
+fn cs_13_luu_refuses_a_column_that_is_not_writable() {
+    let (rig, sv) = start(nen(vec![]));
+    let e = loi(&rig, &sv, "luu", json!({"don": "7", "cot": {"CAL": "x"}}));
+    assert!(e.contains("không sửa"), "{e}");
+    assert!(yeu_cau(&sv, "PATCH ").is_empty());
+}
+
+#[test]
+fn cs_14_a_failing_session_is_retried_then_deleted_and_hides_its_url() {
+    let upload = [
+        route("PUT /upload/u1", "202 Accepted", json!({})).once(),
+        route("PUT /upload/u1", "500 Internal Server Error", json!({})),
+        route("DELETE /upload/u1", "204 No Content", json!({})),
+    ];
+    let (rig, sv) = start(nen(upload.into()));
+    let lon = rig.workspace().join("lon.bin");
+    std::fs::write(&lon, vec![1u8; 4 * 1024 * 1024 + 1]).unwrap();
+    let e = loi(
+        &rig,
+        &sv,
+        "chat-gui",
+        json!({"don": "7", "tep": [lon.to_string_lossy()]}),
+    );
+    assert!(e.contains("Graph 500"), "{e}");
+    assert_eq!(
+        yeu_cau(&sv, "PUT /upload/u1").len(),
+        4,
+        "1 good chunk + 3 tries"
+    );
+    let del = yeu_cau(&sv, "DELETE /upload/u1");
+    assert_eq!(del.len(), 1);
+    assert!(!del[0].to_ascii_lowercase().contains("authorization:"));
+    assert!(yeu_cau(&sv, "POST /v1.0/teams/g1/channels/k1/messages").is_empty());
+
+    // A dead upload host: the error must not carry the (pre-authorized) address.
+    let muc = [route(
+        "POST /v1.0/drives/d1/items/folder1:/",
+        "200 OK",
+        json!({"uploadUrl": "http://127.0.0.1:1/BI-MAT-ABC"}),
+    )
+    .contains("createUploadSession")];
+    let (rig, sv) = start(nen(muc.into()));
+    let lon = rig.workspace().join("lon.bin");
+    std::fs::write(&lon, vec![1u8; 4 * 1024 * 1024 + 1]).unwrap();
+    let e = loi(
+        &rig,
+        &sv,
+        "chat-gui",
+        json!({"don": "7", "tep": [lon.to_string_lossy()]}),
+    );
+    assert!(
+        e.contains("Lỗi kết nối") && !e.contains("BI-MAT-ABC"),
+        "{e}"
+    );
+}
+
+#[test]
+fn cs_15_writes_fail_closed_on_the_permission() {
+    let (rig, sv) = start(nen(vec![route(
+        QUYEN,
+        "500 Internal Server Error",
+        json!({}),
+    )]));
+    std::fs::write(rig.workspace().join("moi.txt"), "X").unwrap();
+    let tep = rig
+        .workspace()
+        .join("moi.txt")
+        .to_string_lossy()
+        .to_string();
+    for (lenh, vao) in [
+        ("luu", json!({"don": "7", "cot": {"TT": "Y"}})),
+        ("tep-them", json!({"don": "7", "tep": [tep.clone()]})),
+        ("tep-xoa", json!({"don": "7", "ten": "a.pdf"})),
+    ] {
+        let e = loi(&rig, &sv, lenh, vao);
+        assert!(e.contains("Không đọc được quyền"), "{lenh}: {e}");
+    }
+    let (rig, sv) = start(nen(vec![route(QUYEN, "200 OK", json!({"Low": "1"}))]));
+    for (lenh, vao) in [
+        ("tep-them", json!({"don": "7", "tep": [tep]})),
+        ("tep-xoa", json!({"don": "7", "ten": "a.pdf"})),
+    ] {
+        assert!(loi(&rig, &sv, lenh, vao).contains("không có quyền"));
+    }
+    for dau in ["PATCH ", "POST /sites", "DELETE "] {
+        assert!(yeu_cau(&sv, dau).is_empty(), "{dau}");
+    }
+}
+
+#[test]
+fn cs_16_tep_mo_stays_in_the_folder_and_refuses_big_files() {
+    let ds = route(
+        "GET /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles",
+        "200 OK",
+        json!({"value": [
+            {"FileName": "../x.pdf", "ServerRelativeUrl": "/sites/A/Lists/B/Attachments/7/x.pdf"},
+            {"FileName": "big.bin", "ServerRelativeUrl": "/sites/A/Lists/B/Attachments/7/big.bin"},
+        ]}),
+    );
+    let x = support::hanh_dong::raw(
+        "GET /sites/A/_api/web/GetFileByServerRelativePath",
+        "X-BYTES",
+    )
+    .contains("x.pdf')/$value");
+    let x_info = route(
+        "GET /sites/A/_api/web/GetFileByServerRelativePath",
+        "200 OK",
+        json!({"Length": "7", "TimeLastModified": "2026-12-01T08:00:00Z"}),
+    )
+    .contains("x.pdf");
+    let big = route(
+        "GET /sites/A/_api/web/GetFileByServerRelativePath",
+        "200 OK",
+        json!({"Length": "26214401", "TimeLastModified": "2026-12-01T08:00:00Z"}),
+    )
+    .contains("big.bin");
+    let (rig, sv) = start(nen(vec![ds, x, x_info, big]));
+    let tai = rig.dir.path().join("tai");
+    let env = [("AHW_SETTING_THU_MUC_TAI", tai.to_str().unwrap())];
+    let mo = |duong: &str| {
+        chay_raw(
+            &rig,
+            &sv,
+            "tep-mo",
+            &json!({"don": "7", "duong_dan": duong}),
+            &env,
+        )
+    };
+    let out = mo("/sites/A/Lists/B/Attachments/7/x.pdf");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(std::fs::read(tai.join("x.pdf")).unwrap(), b"X-BYTES");
+    assert!(!rig.dir.path().join("x.pdf").exists());
+    assert!(
+        r["duong_dan_may"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .contains("/tai/x.pdf")
+    );
+    // The same name and size again: no second download.
+    let r: Value =
+        serde_json::from_slice(&mo("/sites/A/Lists/B/Attachments/7/x.pdf").stdout).unwrap();
+    assert!(r["thong_bao"].as_str().unwrap().contains("đã có"), "{r}");
+    assert_eq!(
+        yeu_cau(&sv, "GET /sites/A/_api/web/GetFileByServerRelativePath")
+            .iter()
+            .filter(|q| q.contains("$value"))
+            .count(),
+        1
+    );
+    // Over 25 MB, not on the order, no key.
+    let e =
+        String::from_utf8_lossy(&mo("/sites/A/Lists/B/Attachments/7/big.bin").stderr).to_string();
+    assert!(e.contains("lớn hơn 25 MB"), "{e}");
+    assert!(String::from_utf8_lossy(&mo("/khac/y.pdf").stderr).contains("Không tìm thấy"));
+    assert!(String::from_utf8_lossy(&mo("").stderr).contains("`duong_dan`"));
+}
+
+#[test]
+fn cs_17_strict_arguments() {
+    let (rig, sv) = start(nen(vec![]));
+    let e = loi(
+        &rig,
+        &sv,
+        "chat-cam-xuc",
+        json!({"don": "7", "tin": "c1", "loai": "like", "bat": "false"}),
+    );
+    assert!(e.contains("`bat`"), "{e}");
+    let e = loi(
+        &rig,
+        &sv,
+        "chat-cam-xuc",
+        json!({"don": "7", "tin": "c1", "loai": "like"}),
+    );
+    assert!(e.contains("`chuoi`"), "{e}");
+    let e = loi(&rig, &sv, "chat-thanh-vien", json!({"toi_da": "5"}));
+    assert!(e.contains("`toi_da`"), "{e}");
+    assert!(loi(&rig, &sv, "chat-thanh-vien", json!({"toi_da": 0})).contains("`toi_da`"));
+}
+
+#[test]
+fn cs_18_a_partial_attach_names_the_files_already_on_the_order() {
+    let hai = [
+        route(
+            "POST /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles/add",
+            "200 OK",
+            json!({"FileName": "mot.txt", "ServerRelativeUrl": "/x/mot.txt"}),
+        )
+        .contains("mot.txt")
+        .once(),
+        route(
+            "POST /sites/A/_api/web/lists(guid'l1')/items(7)/AttachmentFiles/add",
+            "500 Internal Server Error",
+            json!({}),
+        )
+        .contains("hai.txt"),
+    ];
+    let (rig, sv) = start(nen(hai.into()));
+    let w = rig.workspace();
+    std::fs::write(w.join("mot.txt"), "1").unwrap();
+    std::fs::write(w.join("hai.txt"), "2").unwrap();
+    let p = |t: &str| w.join(t).to_string_lossy().to_string();
+    let e = loi(
+        &rig,
+        &sv,
+        "tep-them",
+        json!({"don": "7", "tep": [p("mot.txt"), p("hai.txt")]}),
+    );
+    assert!(e.contains("đã đính trước đó: mot.txt"), "{e}");
+}
+
+#[test]
+fn cs_19_a_new_thread_goes_to_the_first_configured_column() {
+    let mut muc = support::hanh_dong::item(7);
+    muc["fields"]["CHUOI2"] = json!("");
+    let mut r = vec![route("GET /v1.0/sites/s1/lists/l1/items/7?", "200 OK", muc)];
+    r.push(route(
+        "POST /v1.0/teams/g1/channels/k1/messages",
+        "201 Created",
+        json!({"id": "c9"}),
+    ));
+    r.push(route(
+        "GET /v1.0/teams/g1?",
+        "200 OK",
+        json!({"internalId": "internal-1"}),
+    ));
+    let (rig, sv) = start(nen(r));
+    let out = chay_raw(
+        &rig,
+        &sv,
+        "chat-gui",
+        &json!({"don": "7", "noi_dung": "đầu tiên"}),
+        &[("AHW_SETTING_COT_CHUOI", "CHUOI2")],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let p = yeu_cau(&sv, "PATCH /v1.0/sites/s1/lists/l1/items/7/fields");
+    let b = than(&p[0]);
+    assert!(b["CHUOI2"].as_str().unwrap().contains("c9"), "{b}");
+    assert_eq!(b.as_object().unwrap().len(), 1);
 }
