@@ -70,6 +70,7 @@ pub struct CotList {
     pub co_gio: bool,
     pub chu_html: bool,
     pub nhieu_dong: bool,
+    pub bat_buoc: bool,
 }
 
 impl CotList {

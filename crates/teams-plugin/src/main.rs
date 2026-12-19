@@ -12,6 +12,7 @@ mod tab_bang_don;
 mod tab_chi_tiet;
 mod tab_don;
 mod tab_kho;
+mod tab_sua_nhieu;
 mod tab_tag;
 mod tab_tai_khoan;
 mod tab_thiet_lap;
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         ["tab", "che-do-xem", rest @ ..] => tab_xem::chay(rest),
         ["tab", "che-do-xem-luu", rest @ ..] => tab_bang_don::luu(rest),
         ["tab", "tag", rest @ ..] => tab_tag::chay(rest),
+        ["tab", "sua-nhieu", rest @ ..] => tab_sua_nhieu::chay(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
         ["tab", "cua-so-don", rest @ ..] => cua_so_don::chay(rest),
         ["tab", "thiet-lap", rest @ ..] => tab_thiet_lap::chay(rest),
