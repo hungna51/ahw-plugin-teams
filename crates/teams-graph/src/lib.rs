@@ -23,5 +23,6 @@ pub mod nguon;
 pub mod parse_graph;
 pub mod tai_khoan;
 pub mod truy_van;
+pub mod truy_van_tim;
 
 pub use reqwest;

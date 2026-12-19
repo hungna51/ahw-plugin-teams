@@ -21,6 +21,7 @@ use teams_graph::truy_van::{
     doc_gia_tri_cot, gia_tri_lua_chon, kiem_con_tro, nhieu_gt, viewxml, viewxml_gia_tri_cot,
     viewxml_nhom, xep_muc, xep_trang_nhieu,
 };
+use teams_graph::truy_van_tim::them_vao_xml;
 
 type Rt = tokio::runtime::Runtime;
 
@@ -158,13 +159,11 @@ struct Vao {
 
 fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, String> {
     // `null` and `[]` mean nothing is asked.
-    for k in ["tag", "ids"] {
-        if tv
-            .get(k)
-            .is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
-        {
-            return Err(format!("`{k}` chưa được hỗ trợ ở bản này"));
-        }
+    if tv
+        .get("tag")
+        .is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
+    {
+        return Err("`tag` chưa được hỗ trợ ở bản này".into());
     }
     let mut ghi_chu = Vec::new();
     let ten = tv["che_do_xem"].as_str().unwrap_or(ALL);
@@ -256,7 +255,23 @@ pub(crate) fn tra_loi(
         trang_thai: nguon.cot(Vai::TrangThai),
         xong: &xong,
     };
-    let xml = viewxml(&vao.ba, &hien, cots, &ctx, vao.lo)?;
+    let tim = crate::tab_tim::chuan_bi(
+        &stdin["truy_van"],
+        gc,
+        rt,
+        nguon,
+        tk,
+        thu_muc,
+        vao.con_tro.is_none(),
+    )?;
+    // Search order: with ids and no sort or group, rows come in the rank of the ids (G15 điều 8).
+    let hang = tim
+        .ids
+        .as_deref()
+        .filter(|_| vao.ba.sap_xep.is_none() && vao.ba.nhom.is_empty());
+    let them = |x: Result<String, String>| x.map(|x| them_vao_xml(&x, &tim.them));
+    let lo_sql = hang.map_or(vao.lo, |i| i.len().max(1));
+    let xml = them(viewxml(&vao.ba, &hien, cots, &ctx, lo_sql))?;
     let dau = dau_van_tay(&xml);
     let (vt, x) = vao.con_tro.clone().unwrap_or_default();
     let (_, href, truoc, _) = &vt;
@@ -264,6 +279,13 @@ pub(crate) fn tra_loi(
         return Err("`con_tro` không hợp lệ".into());
     }
     let lay = |xml: &str, h: &str| -> Result<Trang, String> {
+        if tim.rong {
+            return Ok(Trang {
+                dong: vec![],
+                tiep: None,
+                tong: Some(0),
+            });
+        }
         rt.block_on(gc.doc_trang_xem(nguon, xml, h))
             .map_err(|e| e.msg())
     };
@@ -284,7 +306,10 @@ pub(crate) fn tra_loi(
         gt.push(String::new());
         (goc, muc, tiep) =
             xep_trang_nhieu(&gt, &vao.ba.nhom[1..], vao.lo, vt.clone(), |g, h, lo| {
-                lay(&viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g])?, h)
+                lay(
+                    &them(viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g]))?,
+                    h,
+                )
             })?;
         let khong = BoBa {
             nhom: vec![],
@@ -294,10 +319,23 @@ pub(crate) fn tra_loi(
         tong = if vao.con_tro.is_some() {
             None
         } else {
-            lay(&viewxml(&khong, &hien, cots, &ctx, 1)?, "")?.tong
+            lay(&them(viewxml(&khong, &hien, cots, &ctx, 1))?, "")?.tong
         };
     } else {
-        let trang = lay(&xml, href)?;
+        let mut trang = lay(&xml, if hang.is_some() { "" } else { href })?;
+        let mut tiep_hang = None;
+        if let Some(ids) = hang {
+            // The cursor of a ranked page is its offset: `?rank=N`.
+            let de = href
+                .strip_prefix("?rank=")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let (d, t, n) = crate::tab_tim::xep_hang(trang.dong, ids, de, vao.lo);
+            trang.dong = d;
+            trang.tong = (de == 0).then_some(n);
+            tiep_hang = t.map(|o| format!("?rank={o}"));
+            trang.tiep = None;
+        }
         let cuoi: Vec<String>;
         if co_nhom {
             (muc, cuoi) = xep_muc(&trang.dong, &vao.ba.nhom, truoc);
@@ -320,7 +358,7 @@ pub(crate) fn tra_loi(
                 ids.len()
             })
         });
-        tiep = trang.tiep.map(|h| (0, h, cuoi, 0));
+        tiep = tiep_hang.or(trang.tiep).map(|h| (0, h, cuoi, 0));
         goc = trang.dong;
     }
 
@@ -405,6 +443,12 @@ pub(crate) fn tra_loi(
         "tong": tong,
         "ghi_chu": vao.ghi_chu,
     });
+    if let Some(mut info) = tim.info {
+        if tim.tam {
+            info["tong"] = json!(tong);
+        }
+        ra["tim"] = info;
+    }
     if co_nhom {
         ra["nhom"] = vao
             .ba
