@@ -196,7 +196,7 @@ Ra: `{view: "sua_nhieu", nguon, tai_khoan, da_sua: ["12"], loi: [{id: "15", ly_d
 - Kiểm hết trước khi ghi: cột lạ, cột không sửa được, giá trị sai ⇒ lỗi cả lệnh, chưa đọc quyền đơn nào, không ghi gì.
 - Mỗi đơn kiểm quyền `effectiveBasePermissions`; thiếu quyền hoặc không đọc được quyền thì bỏ qua và nằm trong `loi` (tối đa 8 đơn kiểm cùng lúc). Cột bắt buộc không được để trống (lỗi cả lệnh). `ids` quá 500 phần tử (kể cả lặp) bị từ chối.
 - Ghi bằng Graph `$batch`, mỗi lô tối đa 20 đơn, cùng một bộ trường. Không `If-Match`: chỉ trường đã chạm bị ghi đè. Lô hỏng cả lô thì mọi đơn của lô nằm trong `loi`. Đơn bị Graph giới hạn tần suất (429, 503) được thử lại một lần sau thời gian `Retry-After` (tối đa 30 giây); vẫn bị thì nằm trong `loi` kèm lý do "đơn chưa được ghi".
-- Sau khi ghi, định dạng danh sách được đọc lại ở màn kế (như `luu`).
+- Sau khi ghi, định dạng danh sách được đọc lại ở màn kế (như `luu`) và kho cục bộ G15 được đồng bộ ở nền (`kho_nen::sau_ghi`).
 
 ## Giới hạn đã biết
 

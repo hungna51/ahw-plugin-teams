@@ -12,15 +12,15 @@ use teams_graph::ghi::TOI_DA_LO;
 use teams_graph::models::CotList;
 use teams_graph::nguon::{Nguon, SoNguon};
 use teams_graph::song_song::chay_song_song;
-use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
+use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
 
 /// Same cap as `ids` of a query.
 const TOI_DA_ID: usize = 500;
 
-/// The orders written, for the local store of G15 to catch up. Nothing else to do here until
-/// that store has a call for it.
-fn sau_khi_ghi(n: &Nguon, _ids: &[String]) {
+/// After a write: forget the form format and let the local store catch up (G15 `sau_ghi`).
+fn sau_khi_ghi(n: &Nguon, tk: &TaiKhoan) {
     quen_bieu_mau(&n.list_id);
+    crate::kho_nen::sau_ghi(n, tk);
 }
 
 pub fn chay(args: &[&str]) -> Result<Value, String> {
@@ -89,7 +89,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         }
     }
     if !da_sua.is_empty() {
-        sau_khi_ghi(nguon, &da_sua);
+        sau_khi_ghi(nguon, tk);
     }
     Ok(json!({
         "view": "sua_nhieu",
