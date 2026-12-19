@@ -4,6 +4,7 @@ mod dang_nhap;
 mod form_don;
 mod ghi;
 mod hanh_dong;
+mod kho_lenh;
 mod nghe;
 mod tab_bang_don;
 mod tab_chi_tiet;
@@ -17,7 +18,7 @@ use hanh_dong::Che;
 use serde_json::Value;
 use std::process::ExitCode;
 
-const MODES: [&str; 5] = ["block", "tool", "tab", "listen", "login"];
+const MODES: [&str; 6] = ["block", "tool", "tab", "kho", "listen", "login"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         ["login", lenh @ ..] => {
             dang_nhap::chay(lenh).map(|chu| serde_json::json!({ "view": "text", "text": chu }))
         }
+        ["kho", lenh @ ..] => kho_lenh::chay(lenh),
         ["listen"] => return nghe::chay(),
         [mode, ..] if MODES.contains(mode) => Err(format!("mode `{mode}` is not implemented yet")),
         _ => {

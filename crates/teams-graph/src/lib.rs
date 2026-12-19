@@ -15,6 +15,7 @@ pub mod don;
 pub mod edit_order;
 pub mod ghi;
 pub mod graph_client;
+pub mod kho;
 pub mod loc;
 pub mod models;
 pub mod nguon;

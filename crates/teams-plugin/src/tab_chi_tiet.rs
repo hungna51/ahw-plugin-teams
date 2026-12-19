@@ -158,6 +158,8 @@ fn gia_tri_ban_dau(don: &DonTeams, vai: Vai) -> String {
         Vai::NguoiLam => don.trien_khai.clone(),
         Vai::NguoiCheck => don.check.clone(),
         Vai::DoKho => don.do_kho.clone(),
+        // The note is only searched (G15); the edit form does not list this role.
+        Vai::ChuY => String::new(),
     }
 }
 

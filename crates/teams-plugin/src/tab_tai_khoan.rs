@@ -252,16 +252,20 @@ pub fn chay(lenh: &[&str]) -> Result<Value, String> {
         ["dang-xuat"] => {
             let nhan = o_chu(&inputs, "nhan");
             so.dang_xuat(nhan, kho.as_ref())?;
+            xoa_kho(&thu_muc, nhan);
             so.ghi(&thu_muc)?;
             Some(format!("Đã đăng xuất `{nhan}`."))
         }
         ["dang-xuat", nhan] => {
             so.dang_xuat(nhan, kho.as_ref())?;
+            xoa_kho(&thu_muc, nhan);
             so.ghi(&thu_muc)?;
             Some(format!("Đã đăng xuất `{nhan}`."))
         }
         ["dang-xuat-tat-ca"] => {
+            let nhan_het: Vec<String> = so.tai_khoan.iter().map(|t| t.nhan.clone()).collect();
             so.dang_xuat_tat_ca(kho.as_ref())?;
+            nhan_het.iter().for_each(|n| xoa_kho(&thu_muc, n));
             so.ghi(&thu_muc)?;
             Some("Đã đăng xuất tất cả tài khoản.".into())
         }
@@ -297,6 +301,7 @@ pub fn chay(lenh: &[&str]) -> Result<Value, String> {
                 ))
             } else {
                 so.doi_nhan(cu, moi)?;
+                xoa_kho(&thu_muc, cu);
                 so.ghi(&thu_muc)?;
                 Some(format!("Đã đổi nhãn `{cu}` → `{moi}`."))
             }
@@ -310,4 +315,10 @@ pub fn chay(lenh: &[&str]) -> Result<Value, String> {
     };
 
     Ok(dung_man_hinh(&so, kho.as_ref(), thong_bao.as_deref()))
+}
+
+/// The order store of a signed-out or renamed account goes with it (G15 điều 6). A failure here
+/// must not block signing out: the store is only a copy and `kho xoa` can remove it later.
+fn xoa_kho(thu_muc: &std::path::Path, nhan: &str) {
+    let _ = teams_graph::kho::xoa_tai_khoan(thu_muc, nhan);
 }

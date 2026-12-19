@@ -17,15 +17,17 @@ pub enum Vai {
     NguoiLam,
     NguoiCheck,
     DoKho,
+    ChuY,
 }
 
 impl Vai {
-    pub const TAT_CA: [Vai; 5] = [
+    pub const TAT_CA: [Vai; 6] = [
         Vai::TrangThai,
         Vai::Han,
         Vai::NguoiLam,
         Vai::NguoiCheck,
         Vai::DoKho,
+        Vai::ChuY,
     ];
 
     /// The name used in JSON, block config and tool arguments.
@@ -36,6 +38,7 @@ impl Vai {
             Vai::NguoiLam => "nguoi_lam",
             Vai::NguoiCheck => "nguoi_check",
             Vai::DoKho => "do_kho",
+            Vai::ChuY => "chu_y",
         }
     }
 }
@@ -49,6 +52,7 @@ impl fmt::Display for Vai {
             Vai::NguoiLam => "người làm",
             Vai::NguoiCheck => "người check",
             Vai::DoKho => "độ khó",
+            Vai::ChuY => "chú ý",
         })
     }
 }
