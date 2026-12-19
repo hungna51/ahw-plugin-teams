@@ -173,7 +173,7 @@ Vào: `{ "inputs": {"nguon": "…"}, "thao_tac": "ds" | "dem" | "tao" | "sua" | 
 | `thao_tac` | Tham số | Việc |
 |---|---|---|
 | `ds` | | Liệt kê. Không gửi truy vấn dữ liệu. |
-| `dem` | `che_do_xem` (mặc định `ALL`) | Thêm khóa `dem: {<tên tag>: số}`. Mỗi tag một truy vấn tổng hợp `ID.COUNT` (một dòng) trên SharePoint, **chỉ theo chế độ xem** (giữ `loc` của chế độ xem, bỏ nhóm và sắp xếp; không có ô tìm, không có Filters). `Tất cả` đếm chính chế độ xem. Tag không đếm được: `null` và một dòng `ghi_chu`. |
+| `dem` | `che_do_xem` (mặc định `ALL`) | Thêm khóa `dem: {<tên tag>: số}`. Mỗi tag một truy vấn tổng hợp `ID.COUNT` (một dòng) trên SharePoint, **chỉ theo chế độ xem** (giữ `loc` của chế độ xem, bỏ nhóm và sắp xếp; không có ô tìm, không có Filters). `Tất cả` đếm chính chế độ xem. Tối đa 8 truy vấn chạy cùng lúc. Tag không đếm được, hoặc SharePoint trả dòng mà không báo số đếm: `null` và một dòng `ghi_chu` (không có dòng nào thì đếm là 0). |
 | `tao` | `ten`, `mau`, `loc` | Tạo từ `loc` như của truy vấn (đúng một cột; giá trị Filters đang tick, hoặc mục tương đối). Filters trống hoặc nhiều cột: lỗi. |
 | `sua` | `ten`, `ten_moi?`, `mau?` | Đổi tên và/hoặc màu (tag mặc định cũng được; không sửa `Tất cả`). |
 | `an` | `ten` | Tag mặc định thì ẩn, tag tự tạo thì xóa. Không ẩn `Tất cả`. |
@@ -194,8 +194,8 @@ Ra: `{view: "sua_nhieu", nguon, tai_khoan, da_sua: ["12"], loi: [{id: "15", ly_d
 
 - `ids`: 1 đến 500 mã đơn (số, không lặp). `o`: `{cột: giá trị | null}`, ít nhất một cột; giá trị theo kiểu cột như `luu` của cửa sổ đơn. **Chỉ cột trong `o` được ghi.** Cột nhiều lựa chọn thay **cả tập**; `null` (hoặc `[]`) xóa giá trị. Chưa có hoàn tác (SharePoint giữ lịch sử phiên bản).
 - Kiểm hết trước khi ghi: cột lạ, cột không sửa được, giá trị sai ⇒ lỗi cả lệnh, chưa đọc quyền đơn nào, không ghi gì.
-- Mỗi đơn kiểm quyền `effectiveBasePermissions`; thiếu quyền hoặc không đọc được quyền thì bỏ qua và nằm trong `loi`.
-- Ghi bằng Graph `$batch`, mỗi lô tối đa 20 đơn, cùng một bộ trường. Không `If-Match`: chỉ trường đã chạm bị ghi đè. Lô hỏng cả lô thì mọi đơn của lô nằm trong `loi`.
+- Mỗi đơn kiểm quyền `effectiveBasePermissions`; thiếu quyền hoặc không đọc được quyền thì bỏ qua và nằm trong `loi` (tối đa 8 đơn kiểm cùng lúc). Cột bắt buộc không được để trống (lỗi cả lệnh). `ids` quá 500 phần tử (kể cả lặp) bị từ chối.
+- Ghi bằng Graph `$batch`, mỗi lô tối đa 20 đơn, cùng một bộ trường. Không `If-Match`: chỉ trường đã chạm bị ghi đè. Lô hỏng cả lô thì mọi đơn của lô nằm trong `loi`. Đơn bị Graph giới hạn tần suất (429, 503) được thử lại một lần sau thời gian `Retry-After` (tối đa 30 giây); vẫn bị thì nằm trong `loi` kèm lý do "đơn chưa được ghi".
 - Sau khi ghi, định dạng danh sách được đọc lại ở màn kế (như `luu`).
 
 ## Giới hạn đã biết
