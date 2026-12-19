@@ -1,5 +1,6 @@
 //! AHW plugin executable. The first argument picks the mode.
 
+mod cua_so_don;
 mod dang_nhap;
 mod form_don;
 mod ghi;
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
         ["tab", "che-do-xem", rest @ ..] => tab_xem::chay(rest),
         ["tab", "che-do-xem-luu", rest @ ..] => tab_bang_don::luu(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
+        ["tab", "cua-so-don", rest @ ..] => cua_so_don::chay(rest),
         ["tab", "thiet-lap", rest @ ..] => tab_thiet_lap::chay(rest),
         ["tab", "tai-khoan", lenh @ ..] => tab_tai_khoan::chay(lenh),
         ["login", lenh @ ..] => {

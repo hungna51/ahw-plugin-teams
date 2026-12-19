@@ -41,7 +41,7 @@ fn kieu_ra(c: &Cot) -> &'static str {
     }
 }
 
-fn dinh_nghia(c: &Cot) -> Value {
+pub(crate) fn dinh_nghia(c: &Cot) -> Value {
     let kieu = kieu_ra(c);
     let mut v = json!({
         "ten": c.ten, "ten_hien": c.nhan, "kieu": kieu,
