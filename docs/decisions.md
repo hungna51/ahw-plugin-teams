@@ -78,3 +78,11 @@ Quyết định 13 được sửa bởi 39. Quyết định 26 được nói rõ
 53. **Đồng hồ thử.** Bản debug nhận `AHW_TEAMS_GIAY_MS`: một "giây" của các chu kỳ dài bấy nhiêu mili giây, để test không phải chờ chu kỳ thật. Bản release không đọc biến này.
 
 54. **Tám khối hành động chuyển sang `config`.** Thay câu cuối của quyết định 47: tám khối hành động khai `config = { nguon = "", tai_khoan = "" }` trong `plugin.toml`, nhận hai tham số này từ `config` trong stdin của khối (cổng `in` đè `config`, chuỗi rỗng giữ mặc định) và bỏ hẳn biến môi trường `AHW_TEAMS_THAM_SO`.
+
+## G16 việc B7 (cửa sổ đơn)
+
+55. **Lệnh cửa sổ đơn là lệnh con của tab.** `tab cua-so-don <lenh>` (như `tab che-do-xem-luu` của G14), không thêm `[[tool]]` hay `[[tab]]`; test `i_hd_10` vẫn đếm 8 công cụ. Hợp đồng ở `docs/hop-dong-cua-so-don.md`. Công cụ AI cho các thao tác này chưa cần.
+56. **`doc` tái dùng form G13.** Trả `form.groups` đúng mô tả G13 và `cot` đúng khung của tab Đơn, thay vì dựng khung thứ hai (G16 điều 18.1). `header`, `save` và ô `files` của G13 không trả.
+57. **Cột chuỗi trò chuyện cấu hình được.** Cài đặt `cot_chuoi` (mặc định `teamsConversationMetadata`); đọc tối đa 2 chuỗi từ các cột đó (G16 M3, điều 21.1).
+58. **Tệp đính kèm lớn không dùng phiên tải lên.** Đính kèm của dòng danh sách chỉ có `AttachmentFiles/add` của SharePoint (một yêu cầu); Graph và SharePoint không có phiên tải lên cho nó. Mọi cỡ tới trần 25 MB đi một yêu cầu. Phiên tải lên (Graph, mảnh 3,125 MB) dùng cho **tệp gửi kèm tin trò chuyện** lớn hơn 4 MB. Kiểm thật còn lại: một yêu cầu 25 MB có qua tenant không (xem tiến độ B7).
+59. **M19 (emoji unicode nào Graph nhận): chưa kiểm thật.** Dùng đề xuất của spec: chỉ thả 6 loại của Teams (`like`, `heart`, `laugh`, `surprised`, `sad`, `angry`); bỏ biểu cảm nhận mọi loại.

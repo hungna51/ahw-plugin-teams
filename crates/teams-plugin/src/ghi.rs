@@ -286,10 +286,24 @@ async fn ghi_chuoi_vao_don(gc: &GraphClient, n: &Nguon, d: &DonTeams, chuoi: &st
 
 /// `gui-tin`: replies in the order's thread, or starts the thread when the order has none.
 pub async fn gui_tin(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Value>) -> Kq<Value> {
-    let mut noi_dung = chu(ts, "noi_dung")
-        .ok_or_else(|| loi("Thiếu tham số `noi_dung`"))?
-        .to_string();
+    gui_tin_vao(gc, n, don, ts, None).await
+}
+
+/// `gui-tin` into a given thread (the order window picks one of its two). Without `noi_dung` the
+/// message may carry files only.
+pub async fn gui_tin_vao(
+    gc: &GraphClient,
+    n: &Nguon,
+    don: &str,
+    ts: &Map<String, Value>,
+    chuoi: Option<HoiThoai>,
+) -> Kq<Value> {
     let tep_may = doc_tep(ts)?;
+    let mut noi_dung = match (chu(ts, "noi_dung"), tep_may.is_empty()) {
+        (Some(c), _) => c.to_string(),
+        (None, false) if chuoi.is_some() => String::new(),
+        _ => return Err(loi("Thiếu tham số `noi_dung`")),
+    };
     let d = gc.tai_mot_don(n, don).await?.1;
 
     // Resolve every tag before anything is sent.
@@ -301,7 +315,7 @@ pub async fn gui_tin(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Va
             let t = tim_thanh_vien(&thanh_vien, ai)?;
             // A mention is made from `@Name` in the text; add it when the caller only listed the name.
             if !noi_dung.contains(&format!("@{}", t.ten)) {
-                noi_dung = format!("@{} {noi_dung}", t.ten);
+                noi_dung = format!("@{} {noi_dung}", t.ten).trim_end().to_string();
             }
             tags.push(NguoiTag {
                 id: t.id.clone(),
@@ -310,7 +324,7 @@ pub async fn gui_tin(gc: &GraphClient, n: &Nguon, don: &str, ts: &Map<String, Va
         }
     }
 
-    let chuoi_cu = doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next();
+    let chuoi_cu = chuoi.or_else(|| doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next());
     let kenh = chuoi_cu
         .as_ref()
         .map_or(n.kenh_id.as_str(), |h| h.channel_id.as_str());

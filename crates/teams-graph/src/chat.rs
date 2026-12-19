@@ -1,4 +1,6 @@
-use crate::models::{AnhChuyen, DonTeams, HoiThoai, NguoiTag, TepChuyen, TepDinhKem, TinNhan};
+use crate::models::{
+    AnhChuyen, CamXuc, DonTeams, HoiThoai, NguoiTag, TepChuyen, TepDinhKem, TinNhan,
+};
 use crate::parse_graph::{bo_html, doc_ngay, html_decode, url_mo_don};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -334,6 +336,41 @@ fn tieu_de_the(a: &Value) -> Option<String> {
     Some(chu.to_string())
 }
 
+/// The `reactions` of a message grouped by kind, in the order Graph lists them.
+fn gom_cam_xuc(m: &Value) -> Vec<CamXuc> {
+    let mut kq: Vec<CamXuc> = Vec::new();
+    for r in m
+        .get("reactions")
+        .and_then(|x| x.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let Some(loai) = r.get("reactionType").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        let u = r.get("user").and_then(|u| u.get("user"));
+        let lay = |k: &str| {
+            u.and_then(|u| u.get(k))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let i = match kq.iter().position(|c| c.loai == loai) {
+            Some(i) => i,
+            None => {
+                kq.push(CamXuc {
+                    loai: loai.to_string(),
+                    ..CamXuc::default()
+                });
+                kq.len() - 1
+            }
+        };
+        kq[i].nguoi_id.push(lay("id"));
+        kq[i].nguoi.push(lay("displayName"));
+    }
+    kq
+}
+
 fn doc_mot_tin(m: &Value) -> TinNhan {
     let from = m.get("from");
     let nguoi = from
@@ -398,9 +435,17 @@ fn doc_mot_tin(m: &Value) -> TinNhan {
         .flatten()
         .filter_map(tieu_de_the)
         .collect();
+    let nguoi_id = from
+        .and_then(|f| f.get("user"))
+        .and_then(|u| u.get("id"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     TinNhan {
         id,
         nguoi,
+        nguoi_id,
+        cam_xuc: gom_cam_xuc(m),
         the,
         chu: if is_html {
             bo_html(raw)

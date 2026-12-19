@@ -2,7 +2,7 @@
 
 use crate::chat::{doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
 use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
-use crate::models::{CotList, DonTeams, LoiTeams, TepDinhKem, ThoList, TinNhan};
+use crate::models::{CotList, DonTeams, HoiThoai, LoiTeams, TepDinhKem, ThoList, TinNhan};
 use crate::nguon::Nguon;
 use crate::parse_graph::{
     doc_cot, doc_danh_sach, doc_nguoi, doc_toan_bo, id_nguoi_can, ten_nguoi_cot, tim_list_nguoi,
@@ -383,6 +383,11 @@ impl GraphClient {
             .into_iter()
             .next()
             .ok_or_else(|| loi(format!("Đơn `{}` chưa có chuỗi tin nhắn", don.title)))?;
+        self.tai_chuoi_cua(n, &h).await
+    }
+
+    /// One thread, oldest message first.
+    pub async fn tai_chuoi_cua(&self, n: &Nguon, h: &HoiThoai) -> Result<Vec<TinNhan>, LoiTeams> {
         let goc = format!(
             "/teams/{}/channels/{}/messages/{}",
             n.nhom_id,

@@ -95,7 +95,7 @@ fn duoi_anh_tu_url(url: &str) -> &'static str {
         .unwrap_or("png")
 }
 
-async fn tai_anh_cuc_bo(
+pub(crate) async fn tai_anh_cuc_bo(
     gc: &GraphClient,
     nguon: &Nguon,
     data_dir: &Path,
@@ -387,7 +387,7 @@ async fn tai_ve(
 }
 
 /// `mo-tep`: the attachment is in the download folder, downloaded only if it is not there yet.
-async fn mo_tep(
+pub(crate) async fn mo_tep(
     gc: &GraphClient,
     nguon: &Nguon,
     don_id: &str,
