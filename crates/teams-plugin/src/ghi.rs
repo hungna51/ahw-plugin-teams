@@ -51,7 +51,7 @@ fn doc_tep(ts: &Map<String, Value>) -> Kq<Vec<(String, Vec<u8>)>> {
 }
 
 /// The value to write to column `c`, from the JSON the caller gave for that role.
-async fn gia_tri(
+pub(crate) async fn gia_tri(
     gc: &GraphClient,
     n: &Nguon,
     c: &CotList,

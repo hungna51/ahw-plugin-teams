@@ -155,6 +155,22 @@ Vào: `{ "inputs": {"nguon": "…"}, "thao_tac": "ds" | "dem" | "tao" | "sua" | 
 
 Ra: `{view: "tag_ds", nguon, tag: [..], an: [tên gốc các tag mặc định đang ẩn], bang_mau: [16 màu], thong_bao, ghi_chu, dem?}`. Lỗi: thoát mã 1, stderr tiếng Việt, tệp không đổi. `tag.json` hỏng: `ds` và `dem` chạy với bộ mặc định và nêu tệp trong `ghi_chu`; các lệnh đổi từ chối và không ghi đè.
 
+## Sửa nhiều đơn (G14 điều 14, G16 điều 18 mục 8)
+
+Lệnh `teams-plugin tab sua-nhieu [nguon]`:
+
+```json
+{ "inputs": {"nguon": "Đơn hàng"}, "ids": ["12", "15"], "o": { "TT": ["Đang check"], "HAN": null } }
+```
+
+Ra: `{view: "sua_nhieu", nguon, tai_khoan, da_sua: ["12"], loi: [{id: "15", ly_do: "…"}]}`.
+
+- `ids`: 1 đến 500 mã đơn (số, không lặp). `o`: `{cột: giá trị | null}`, ít nhất một cột; giá trị theo kiểu cột như `luu` của cửa sổ đơn. **Chỉ cột trong `o` được ghi.** Cột nhiều lựa chọn thay **cả tập**; `null` (hoặc `[]`) xóa giá trị. Chưa có hoàn tác (SharePoint giữ lịch sử phiên bản).
+- Kiểm hết trước khi ghi: cột lạ, cột không sửa được, giá trị sai ⇒ lỗi cả lệnh, chưa đọc quyền đơn nào, không ghi gì.
+- Mỗi đơn kiểm quyền `effectiveBasePermissions`; thiếu quyền hoặc không đọc được quyền thì bỏ qua và nằm trong `loi`.
+- Ghi bằng Graph `$batch`, mỗi lô tối đa 20 đơn, cùng một bộ trường. Không `If-Match`: chỉ trường đã chạm bị ghi đè. Lô hỏng cả lô thì mọi đơn của lô nằm trong `loi`.
+- Sau khi ghi, định dạng danh sách được đọc lại ở màn kế (như `luu`).
+
 ## Giới hạn đã biết
 
 - Ô trống xếp **đầu** khi sắp xếp tăng dần (SharePoint làm vậy); spec G14 điều 6.3 muốn xuống cuối. Chưa xử lý, ghi ở `quyet-dinh.md`.
