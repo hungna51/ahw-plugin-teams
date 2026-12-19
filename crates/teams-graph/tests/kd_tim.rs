@@ -262,3 +262,46 @@ fn kd_17_100k_ban_ghi_truy_van_duoi_20ms() {
     }
     assert!(cham.is_empty(), "over 20 ms: {cham:?}");
 }
+
+#[test]
+fn kd_07_ten_nguoi_khong_hop_le_bi_bo() {
+    let (_d, mut k) = kho_voi(&mau());
+    let t = |k: &mut Kho, q: &str, n: &[&str]| {
+        let n: Vec<String> = n.iter().map(|s| s.to_string()).collect();
+        k.tim(q, &n, 500).unwrap()
+    };
+    assert!(t(&mut k, "", &["  ", "", "a\nb"]).ids.is_empty());
+    assert_eq!(t(&mut k, "", &["  Trần Văn B  "]).ids, vec![1], "trimmed");
+    assert_eq!(
+        t(&mut k, "b-", &[" "]).ids,
+        vec![3],
+        "blank names are dropped"
+    );
+}
+
+#[test]
+fn kd_08_so_don_goi_y_dem_ca_kho_khong_chi_mau() {
+    // 3500 orders hold the same checker: a 3000-row sample would count at most 3000.
+    let lo: Vec<BanGhi> = (1..=3500)
+        .map(|i| b(i, &format!("K-{i}"), &[], &["Đức Mẫu"], ""))
+        .collect();
+    let (_d, mut k) = kho_voi(&lo);
+    let r = k.goi_y("duc mau", 6).unwrap();
+    assert_eq!((r.len(), r[0].so_don), (1, 3500));
+}
+
+#[test]
+fn kd_08_chu_y_dang_to_hop_van_tra_cum_co_dau() {
+    // Decomposed accents ("o" + U+0302) and a trailing space inside the window.
+    let cy = format!(
+        "{} khung nho\u{0302}m   {}",
+        "a ".repeat(30),
+        "b ".repeat(30)
+    );
+    let (_d, mut k) = kho_voi(&[b(1, "M1", &[], &[], &cy)]);
+    let r = gy(&mut k, "nhom", 6);
+    assert_eq!(r.len(), 1);
+    assert!(r[0].1.contains("nho\u{0302}m"), "{:?}", r[0].1);
+    assert!(r[0].1.chars().count() <= 40);
+    assert_eq!(r[0].1, r[0].1.trim());
+}

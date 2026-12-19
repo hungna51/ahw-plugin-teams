@@ -13,9 +13,11 @@ use rusqlite::{
     params_from_iter,
 };
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use unicode_normalization::UnicodeNormalization;
 
 /// Schema version (`PRAGMA user_version` for the file, `kho_meta.phien_ban` for a key).
 pub const PHIEN_BAN_GIAN_DO: i64 = 1;
@@ -665,6 +667,11 @@ impl Kho {
         gioi_han: usize,
     ) -> Result<KetQuaTim, String> {
         let tu = tu_khoa(chuoi);
+        let nguoi: Vec<&str> = nguoi
+            .iter()
+            .map(|n| n.trim())
+            .filter(|n| !n.is_empty() && !n.contains(NGAN_TEN))
+            .collect();
         if tu.is_empty() && nguoi.is_empty() {
             return Ok(KetQuaTim {
                 ids: vec![],
@@ -682,15 +689,23 @@ impl Kho {
         for n in nguoi {
             dk += " AND (instr(char(10)||nguoi_lam||char(10), char(10)||?||char(10)) > 0
                       OR instr(char(10)||nguoi_check||char(10), char(10)||?||char(10)) > 0)";
-            ps.extend([n.clone(), n.clone()]);
+            ps.extend([n.to_string(), n.to_string()]);
         }
-        // Rank in Rust over the matches only: SQLite's sorter was 5x slower than the scan itself.
+        // Rank in Rust over the matches only (SQLite's sorter was 5x slower than the scan itself),
+        // streaming rows and keeping the best `gioi_han` in a heap whose top is the worst kept.
         let sql = format!("SELECT id, ma, tim, nguoi_lam, nguoi_check FROM kho_don WHERE {dk}");
-        let mut hang: Vec<(u8, i64, String, i64)> = self.thu_lai(|k| {
+        // Order: rank, then longer code, then larger code, then larger id (smaller = better).
+        type Hang = (u8, Reverse<usize>, Reverse<String>, Reverse<i64>);
+        let (mut ket, tong) = self.thu_lai(|k| {
             let mut cau = k.conn.prepare_cached(&sql)?;
             let mut rows = cau.query(params_from_iter(&ps))?;
-            let mut v = vec![];
+            let mut heap: BinaryHeap<Hang> = BinaryHeap::new();
+            let mut tong = 0_i64;
             while let Some(r) = rows.next()? {
+                tong += 1;
+                if gioi_han == 0 {
+                    continue;
+                }
                 let (id, ma, tim, nl, nc): (i64, String, String, String, String) =
                     (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
                 let hang = match tu.first() {
@@ -706,75 +721,138 @@ impl Kho {
                     }
                     None => 0,
                 };
-                v.push((hang, ma.chars().count() as i64, ma, id));
+                heap.push((hang, Reverse(ma.chars().count()), Reverse(ma), Reverse(id)));
+                if heap.len() > gioi_han {
+                    heap.pop();
+                }
             }
-            Ok(v)
+            Ok((heap.into_sorted_vec(), tong))
         })?;
-        // Rank, then longer code, then larger code, then larger id.
-        hang.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then(b.1.cmp(&a.1))
-                .then_with(|| b.2.cmp(&a.2))
-                .then(b.3.cmp(&a.3))
-        });
-        let tong = hang.len() as i64;
         Ok(KetQuaTim {
-            ids: hang.into_iter().take(gioi_han).map(|h| h.3).collect(),
+            ids: ket.drain(..).map(|h| h.3.0).collect(),
             tong,
             bi_cat: tong > TIM_TOI_DA as i64,
         })
     }
 
     /// Up to `toi_da` suggestions from code, doer, checker and note, matching the whole folded
-    /// `chuoi` as a substring. Order: prefix match, more orders, then text.
+    /// `chuoi` as a substring. Order: prefix match, more orders, then text. Candidates come from
+    /// at most 3000 matching rows (code prefix first, then word starts, then the rest); each
+    /// chosen suggestion gets its exact `so_don` from a count over the whole store.
     pub fn goi_y(&mut self, chuoi: &str, toi_da: usize) -> Result<Vec<GoiY>, String> {
         let q = bo_dau(chuoi);
         if q.is_empty() {
             return Ok(vec![]);
         }
+        const MAU: usize = 3000;
+        const THU_TU: [&str; 4] = ["ma", "nguoi_lam", "nguoi_check", "chu_y"];
         self.thu_lai(|k| {
-            // shortcut: scans at most 3000 matching rows (PK order); a broader query suggests from those, narrow it for the rest.
-            let mut cau = k.conn.prepare_cached(
-                "SELECT ma, nguoi_lam, nguoi_check, chu_y FROM kho_don WHERE khoa = ?1 AND instr(tim, ?2) > 0 LIMIT 3000",
-            )?;
-            let mut hang = cau.query(params![k.khoa, q])?;
             let mut dem: BTreeMap<(&'static str, String), i64> = BTreeMap::new();
-            let mut gap = |loai, gia_tri: &str| {
-                if !gia_tri.is_empty() && bo_dau(gia_tri).contains(&q) {
-                    *dem.entry((loai, gia_tri.to_string())).or_insert(0) += 1;
+            let mut da_thay: HashSet<i64> = HashSet::new();
+            for loc in [
+                "instr(tim, ?2) = 1",
+                "instr(tim, ' ' || ?2) > 0",
+                "instr(tim, ?2) > 0",
+            ] {
+                if da_thay.len() >= MAU {
+                    break;
                 }
-            };
-            while let Some(h) = hang.next()? {
-                gap("ma", &h.get::<_, String>(0)?);
-                for (loai, cot) in [("nguoi_lam", 1), ("nguoi_check", 2)] {
-                    let ten: String = h.get(cot)?;
-                    // The same name twice in one field counts one order.
-                    let mut da: Vec<&str> = vec![];
-                    for t in ten.split(NGAN_TEN) {
-                        if !da.contains(&t) {
-                            da.push(t);
-                            gap(loai, t);
+                let mut cau = k.conn.prepare_cached(&format!(
+                    "SELECT id, ma, nguoi_lam, nguoi_check, chu_y FROM kho_don
+                     WHERE khoa = ?1 AND {loc} LIMIT {MAU}"
+                ))?;
+                let mut hang = cau.query(params![k.khoa, q])?;
+                while let Some(h) = hang.next()? {
+                    if da_thay.len() >= MAU || !da_thay.insert(h.get(0)?) {
+                        continue;
+                    }
+                    let mut gap = |loai, gia_tri: &str| {
+                        if !gia_tri.is_empty() && bo_dau(gia_tri).contains(&q) {
+                            *dem.entry((loai, gia_tri.to_string())).or_insert(0) += 1;
+                        }
+                    };
+                    gap("ma", &h.get::<_, String>(1)?);
+                    for (loai, cot) in [("nguoi_lam", 2), ("nguoi_check", 3)] {
+                        let ten: String = h.get(cot)?;
+                        // The same name twice in one field counts one order.
+                        let mut da: Vec<&str> = vec![];
+                        for t in ten.split(NGAN_TEN) {
+                            if !da.contains(&t) {
+                                da.push(t);
+                                gap(loai, t);
+                            }
                         }
                     }
-                }
-                if let Some(cum) = cum_chu_y(&h.get::<_, String>(3)?, &q) {
-                    gap("chu_y", &cum);
+                    if let Some(cum) = cum_chu_y(&h.get::<_, String>(4)?, &q) {
+                        gap("chu_y", &cum);
+                    }
                 }
             }
+            let xep = |v: &mut Vec<(bool, GoiY, String)>| {
+                v.sort_by(|a, b| {
+                    let pos = |g: &GoiY| THU_TU.iter().position(|l| *l == g.loai);
+                    (a.0, -a.1.so_don, &a.2, &a.1.gia_tri, pos(&a.1)).cmp(&(
+                        b.0,
+                        -b.1.so_don,
+                        &b.2,
+                        &b.1.gia_tri,
+                        pos(&b.1),
+                    ))
+                });
+            };
             let mut v: Vec<(bool, GoiY, String)> = dem
                 .into_iter()
                 .map(|((loai, gia_tri), so_don)| {
                     let f = bo_dau(&gia_tri);
-                    (!f.starts_with(&q), GoiY { loai, gia_tri, so_don }, f)
+                    (
+                        !f.starts_with(&q),
+                        GoiY {
+                            loai,
+                            gia_tri,
+                            so_don,
+                        },
+                        f,
+                    )
                 })
                 .collect();
-            const THU_TU: [&str; 4] = ["ma", "nguoi_lam", "nguoi_check", "chu_y"];
-            v.sort_by(|a, b| {
-                let pos = |g: &GoiY| THU_TU.iter().position(|l| *l == g.loai);
-                (a.0, -a.1.so_don, &a.2, &a.1.gia_tri, pos(&a.1)).cmp(&(b.0, -b.1.so_don, &b.2, &b.1.gia_tri, pos(&b.1)))
-            });
-            Ok(v.into_iter().take(toi_da).map(|x| x.1).collect())
+            xep(&mut v);
+            v.truncate(toi_da);
+            for (_, g, f) in &mut v {
+                g.so_don = k.dem_gia_tri(g.loai, &g.gia_tri, f)?;
+            }
+            xep(&mut v);
+            Ok(v.into_iter().map(|x| x.1).collect())
         })
+    }
+
+    /// Exact number of orders holding a suggested value in its field (`f` is its folded text).
+    fn dem_gia_tri(&self, loai: &str, gia_tri: &str, f: &str) -> rusqlite::Result<i64> {
+        let ten =
+            |cot: &str| format!("instr(char(10)||{cot}||char(10), char(10)||?2||char(10)) > 0");
+        let ket_qua = |dk: &str, tham_so: &str| {
+            self.conn.query_row(
+                &format!("SELECT COUNT(*) FROM kho_don WHERE khoa = ?1 AND {dk}"),
+                params![self.khoa, tham_so],
+                |r| r.get(0),
+            )
+        };
+        match loai {
+            "ma" => ket_qua("ma = ?2", gia_tri),
+            "nguoi_lam" => ket_qua(&ten("nguoi_lam"), gia_tri),
+            "nguoi_check" => ket_qua(&ten("nguoi_check"), gia_tri),
+            _ => {
+                // The phrase sits inside the note: filter on `tim`, then check the note itself.
+                let mut cau = self
+                    .conn
+                    .prepare("SELECT chu_y FROM kho_don WHERE khoa = ?1 AND instr(tim, ?2) > 0")?;
+                let mut hang = cau.query(params![self.khoa, f])?;
+                let mut n = 0;
+                while let Some(h) = hang.next()? {
+                    n += i64::from(bo_dau(&h.get::<_, String>(0)?).contains(f));
+                }
+                Ok(n)
+            }
+        }
     }
 
     /// Distinct people from both person fields with their order count, most orders first.
@@ -817,17 +895,38 @@ impl Kho {
     }
 }
 
-/// About 40 characters of the note around the first folded match of `q`.
+/// Folds one character the way `bo_dau` does, without the trim.
+fn bo_dau_ky_tu(c: char) -> String {
+    let mut s = String::new();
+    for d in c.to_string().nfd() {
+        if !('\u{0300}'..='\u{036F}').contains(&d) {
+            s.extend(if matches!(d, 'đ' | 'Đ') { 'd' } else { d }.to_lowercase());
+        }
+    }
+    s
+}
+
+/// About 40 characters of the note around the first folded match of `q`, cut from the
+/// original text (accents kept, also when the note is in decomposed form).
 fn cum_chu_y(chu_y: &str, q: &str) -> Option<String> {
-    let f = bo_dau(chu_y);
-    let vi_tri = f[..f.find(q)?].chars().count();
-    // shortcut: if folding changed the length (loose combining marks), cut the folded text instead.
-    let goc: Vec<char> = if chu_y.chars().count() == f.chars().count() {
-        chu_y.chars().collect()
-    } else {
-        f.chars().collect()
-    };
-    let bat_dau = vi_tri.saturating_sub(CUM_CHU_Y.saturating_sub(q.chars().count()) / 2);
-    let cum: String = goc.iter().skip(bat_dau).take(CUM_CHU_Y).collect();
+    let goc: Vec<char> = chu_y.chars().collect();
+    let mut gap = String::new();
+    // Folded char index -> original char index.
+    let mut ve: Vec<usize> = vec![];
+    for (i, c) in goc.iter().enumerate() {
+        for d in bo_dau_ky_tu(*c).chars() {
+            gap.push(d);
+            ve.push(i);
+        }
+    }
+    let p = gap[..gap.find(q)?].chars().count();
+    let (dau, cuoi) = (ve[p], ve[p + q.chars().count() - 1]);
+    let pad = CUM_CHU_Y.saturating_sub(cuoi - dau + 1) / 2;
+    let mut tu = dau.saturating_sub(pad);
+    // Do not cut a loose accent off its letter.
+    while tu > 0 && ('\u{0300}'..='\u{036F}').contains(&goc[tu]) {
+        tu -= 1;
+    }
+    let cum: String = goc.iter().skip(tu).take(CUM_CHU_Y).collect();
     Some(cum.trim().to_string())
 }
