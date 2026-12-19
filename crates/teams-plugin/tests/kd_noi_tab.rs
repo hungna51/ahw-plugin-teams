@@ -636,3 +636,26 @@ fn kd_12_the_last_sync_error_is_kept_and_shown() {
     let v = don(&rig, &sv, json!({"tim": {"chuoi": "nguyen"}}));
     assert!(v["tim"]["loi_dong_bo"]["loi"].is_string(), "{v}");
 }
+
+#[test]
+fn kd_b6_a_tag_still_filters_with_ids_and_with_tim() {
+    let (sv, rig) = start(vec![render(&["1", "3"])]);
+    don(&rig, &sv, json!({"ids": [3, 1], "tag": ["Đang check"]}));
+    let x = &xmls(&sv)[0];
+    assert!(
+        x.contains(r#"<Value Type="Choice">Đang check</Value>"#),
+        "{x}"
+    );
+    assert!(x.contains("<In>") && x.contains("<And>"), "{x}");
+    dung_kho(&rig, Some(FUTURE));
+    don(
+        &rig,
+        &sv,
+        json!({"tim": {"chuoi": "nguyen van"}, "tag": ["Đang check"]}),
+    );
+    let x = xmls(&sv).pop().unwrap();
+    assert!(
+        x.contains(r#"<Value Type="Choice">Đang check</Value>"#) && x.contains("<In>"),
+        "{x}"
+    );
+}
