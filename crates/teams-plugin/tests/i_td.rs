@@ -313,13 +313,18 @@ fn i_td_05_grouping_sends_group_by_and_group_rows_only_when_grouped() {
 
 #[test]
 fn i_td_06_a_multi_value_column_lists_the_order_in_each_of_its_groups_keyed_by_group_and_id() {
-    let mut a = r("1", "A");
-    a["LOAI"] = json!([{"LookupValue": "L1"}, {"LookupValue": "L2"}]);
-    a["LOAI.groupdisp"] = json!("L1");
-    a["LOAI.COUNT.group"] = json!("1");
-    let mut b = a.clone();
-    b["LOAI.groupdisp"] = json!("L2");
-    let (sv, rig) = start(vec![render(vec![a, b])]);
+    // One query per value: order 1 has both values, order 2 only L1, nobody is empty.
+    let n = |id: &str, dem: &str| {
+        let mut x = r(id, "A");
+        x["ID.COUNT"] = json!(dem);
+        x
+    };
+    let (sv, rig) = start(vec![
+        render(vec![n("1", "2"), n("2", "2")]).contains(">L1</Value>"),
+        render(vec![n("1", "1")]).contains(">L2</Value>"),
+        render(vec![]).contains("IsNull"),
+        render(vec![n("1", "2")]),
+    ]);
     let v = don(&rig, &sv, json!({"nhom": [{"cot": "LOAI"}]}));
     let d = dong(&v);
     let ids: Vec<(&Value, &Value)> = d
@@ -329,16 +334,30 @@ fn i_td_06_a_multi_value_column_lists_the_order_in_each_of_its_groups_keyed_by_g
         .collect();
     assert_eq!(
         ids,
-        [(&json!("L1"), &json!("1")), (&json!("L2"), &json!("1"))]
+        [
+            (&json!("L1"), &json!("1")),
+            (&json!("L1"), &json!("2")),
+            (&json!("L2"), &json!("1"))
+        ]
     );
-    assert_eq!(d.iter().filter(|x| x.get("group").is_some()).count(), 2);
+    let g: Vec<&Value> = d.iter().filter_map(|x| x.get("group")).collect();
+    assert_eq!(
+        g,
+        [
+            &json!({"label": "L1", "count": 2, "level": 1}),
+            &json!({"label": "L2", "count": 1, "level": 1})
+        ]
+    );
+    assert_eq!(v["tong"], 2);
+    assert_eq!(v["has_more"], false);
+    assert!(!xml_cuoi(&sv).contains("GroupBy"));
 }
 
 #[test]
 fn i_td_07_two_group_levels_and_no_third() {
     let mut a = nhom_dong("A", "3", "1");
     a["HAN.groupdisp"] = json!("05/01/2099");
-    a["HAN.COUNT.group"] = json!("2");
+    a["HAN.COUNT.group2"] = json!("2");
     let (sv, rig) = start(vec![render(vec![a, r("2", "A")])]);
     let v = don(&rig, &sv, json!({"nhom": [{"cot": "TT"}, {"cot": "HAN"}]}));
     let d = dong(&v);
@@ -688,4 +707,26 @@ fn i_td_18_empty_tag_and_ids_are_accepted_and_a_filled_or_wrong_one_is_not() {
         );
         assert!(e.contains("chưa được hỗ trợ"), "{tv}: {e}");
     }
+}
+
+#[test]
+fn i_td_20_the_sources_are_listed_and_a_column_gives_its_distinct_values() {
+    let (sv, rig) = start(vec![
+        render(vec![
+            json!({"ID": "1", "NL": "An", "NL.COUNT.group": "3"}),
+            json!({"ID": "2", "NL": "", "NL.COUNT.group": "1"}),
+        ])
+        .contains("GroupLimit"),
+        render(vec![]),
+    ]);
+    let v = don(&rig, &sv, json!({}));
+    assert_eq!(v["nguon_ds"][0]["ten"], "N1");
+    assert_eq!(v["nguon_ds"][0]["ten_hien"], "N1");
+    let v = don(&rig, &sv, json!({"gia_tri_cot": "NL"}));
+    assert_eq!(v["view"], "gia_tri_cot");
+    assert_eq!(
+        v["gia_tri"],
+        json!([{"gia_tri": "An", "so_don": 3}, {"gia_tri": "", "so_don": 1}])
+    );
+    assert!(xml_cuoi(&sv).contains("<GroupBy Collapse=\"TRUE\" GroupLimit=\"200\">"));
 }

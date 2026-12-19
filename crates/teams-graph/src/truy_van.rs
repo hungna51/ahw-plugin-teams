@@ -71,6 +71,23 @@ pub struct BoBa {
     pub loc: BTreeMap<String, LocCot>,
 }
 
+/// A column that holds several values per order.
+pub fn nhieu_gt(c: &Cot) -> bool {
+    c.nhieu || c.kieu == "multichoice"
+}
+
+/// The values a choice column offers, in the order of the list.
+pub fn gia_tri_lua_chon(c: &Cot) -> Vec<String> {
+    let mut g = c.gia_tri.clone();
+    g.extend(
+        c.lua_chon
+            .iter()
+            .map(|l| l.gia_tri.clone())
+            .filter(|x| !c.gia_tri.contains(x)),
+    );
+    g
+}
+
 fn tim<'a>(cots: &'a [Cot], ten: &str, ngu: &str) -> Result<&'a Cot, String> {
     cots.iter()
         .find(|c| c.ten == ten)
@@ -96,9 +113,11 @@ impl BoBa {
                 if nhom.iter().any(|x| x == c) {
                     return Err(format!("Nhóm: cột `{c}` bị chọn hai lần"));
                 }
+                tim(cots, c, "Nhóm")?;
                 nhom.push(c.to_string());
             }
             self.nhom = nhom;
+            self.kiem_nhom(cots)?;
         }
         if let Some(s) = v.get("sap_xep") {
             self.sap_xep = match s {
@@ -181,6 +200,31 @@ impl BoBa {
                 ));
             }
             self.loc = loc;
+        }
+        Ok(())
+    }
+
+    /// Checks the grouping: a multi-value column only leads, and only when it lists its values
+    /// (one query per value needs them). Also run on views that did not come through `ghi_de`.
+    pub fn kiem_nhom(&self, cots: &[Cot]) -> Result<(), String> {
+        for (i, c) in self.nhom.iter().enumerate() {
+            let cot = tim(cots, c, "Nhóm")?;
+            if !nhieu_gt(cot) {
+                continue;
+            }
+            if i > 0 {
+                return Err(format!(
+                    "Nhóm: cột nhiều giá trị `{c}` chỉ nhóm được ở cấp 1"
+                ));
+            }
+            if !matches!(cot.kieu.as_str(), "choice" | "multichoice") {
+                return Err(format!(
+                    "Nhóm: chưa nhóm được theo cột nhiều giá trị `{c}` (cột người hoặc chữ không có danh sách giá trị)"
+                ));
+            }
+            if gia_tri_lua_chon(cot).is_empty() {
+                return Err(format!("Nhóm: cột `{c}` chưa có danh sách giá trị"));
+            }
         }
         Ok(())
     }
@@ -312,6 +356,33 @@ pub fn viewxml(
     ctx: &CtxXml,
     lo: usize,
 ) -> Result<String, String> {
+    viewxml_them(ba, cot_hien, cots, ctx, lo, vec![])
+}
+
+/// The query of one group of a multi-value level-1 column: the view without that level, and the
+/// group's value as one more `And` condition (`""` is the empty group).
+pub fn viewxml_nhom(
+    ba: &BoBa,
+    cot_hien: &[String],
+    cots: &[Cot],
+    ctx: &CtxXml,
+    lo: usize,
+    gia_tri: &str,
+) -> Result<String, String> {
+    let cot = tim(cots, &ba.nhom[0], "Nhóm")?;
+    let mut con = ba.clone();
+    con.nhom.remove(0);
+    viewxml_them(&con, cot_hien, cots, ctx, lo, vec![dieu_kien(cot, gia_tri)])
+}
+
+fn viewxml_them(
+    ba: &BoBa,
+    cot_hien: &[String],
+    cots: &[Cot],
+    ctx: &CtxXml,
+    lo: usize,
+    them: Vec<String>,
+) -> Result<String, String> {
     let mut x = String::from("<View><ViewFields>");
     for c in cot_hien {
         x += &format!("<FieldRef Name=\"{}\"/>", esc(c));
@@ -328,6 +399,8 @@ pub fn viewxml(
             })
         })
         .collect::<Result<_, String>>()?;
+    let mut theo_cot: Vec<String> = theo_cot;
+    theo_cot.extend(them);
     if !theo_cot.is_empty() {
         x += &format!("<Where>{}</Where>", gom(theo_cot, "And"));
     }
@@ -378,13 +451,23 @@ pub struct Trang {
     pub tong: Option<usize>,
 }
 
-/// The total SharePoint counts in `LastRow` (the `ID` aggregate), if it sent one.
+fn so(s: &str) -> Option<usize> {
+    let d: String = s.chars().filter(char::is_ascii_digit).collect();
+    d.parse().ok()
+}
+
+/// The total SharePoint counts (the `ID` aggregate), if it sent one. With `nometadata` every row
+/// carries it as `ID.COUNT`; `LastRow` is only a fallback.
 fn doc_tong(v: &Value) -> Option<usize> {
+    if let Some(n) = v["Row"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|r| r["ID.COUNT"].as_str())
+        .and_then(so)
+    {
+        return Some(n);
+    }
     let hang = v["LastRow"].as_array()?.first()?.as_object()?;
-    let so = |s: &str| {
-        let d: String = s.chars().filter(char::is_ascii_digit).collect();
-        d.parse().ok()
-    };
     hang.iter()
         .find(|(k, _)| k.ends_with(".COUNT") && !k.contains(".group"))
         .and_then(|(_, x)| x.as_str().and_then(so))
@@ -447,16 +530,31 @@ fn o_chu(v: &Value) -> String {
     crate::che_do_xem::o_chu(v)
 }
 
-/// Lays the rows of a page out with group headers. A row starts a group when SharePoint sends
-/// the group's `.groupdisp` or `.COUNT.group` with it; a page without any such key falls back to
-/// comparing the cell text. `truoc` are the labels the page before ended in: a header that only
-/// repeats them on the first row is the same group going on, not a new one.
+/// The size SharePoint puts on every row for its group at level `i` (0 is the first level):
+/// `<col>.COUNT.group`, then `<col>.COUNT.group2`, …
+fn dem_nhom(r: &Value, c: &str, i: usize) -> Option<usize> {
+    let ky = if i == 0 {
+        "COUNT.group".to_string()
+    } else {
+        format!("COUNT.group{}", i + 1)
+    };
+    r.get(format!("{c}.{ky}"))
+        .or_else(|| {
+            let hau = format!(".{ky}");
+            r.as_object()?
+                .iter()
+                .find(|(k, _)| k.ends_with(&hau))
+                .map(|(_, v)| v)
+        })
+        .and_then(Value::as_str)
+        .and_then(so)
+}
+
+/// Lays the rows of a page out with group headers. SharePoint puts the group size on every row,
+/// so a header starts where the group's `.groupdisp` comes or where the cell text differs from the
+/// row before, at that level or a higher one. `truoc` are the labels the page before ended in: a
+/// first row that only repeats them is the same group going on, not a new one.
 pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, Vec<String>) {
-    let co_key = |r: &Value, c: &str, ky: &str| !r[format!("{c}.{ky}")].is_null();
-    let co_dau = rows.iter().any(|r| {
-        nhom.iter()
-            .any(|c| co_key(r, c, "groupdisp") || co_key(r, c, "COUNT.group"))
-    });
     let mut cur: Vec<String> = truoc.to_vec();
     cur.resize(nhom.len(), String::new());
     let mut ra: Vec<Muc> = Vec::new();
@@ -476,18 +574,12 @@ pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, 
             } else {
                 hien.to_string()
             };
-            let co_header = if co_dau {
-                co_key(r, c, "groupdisp") || co_key(r, c, "COUNT.group")
-            } else {
-                label != cur[i]
-            };
             let tiep = chi_so == 0 && !moi && label == cur[i];
+            let co_header = !hien.is_empty() || label != cur[i];
             if moi || cur[i].is_empty() || (co_header && !tiep) {
                 moi = true;
                 cur[i] = label.clone();
-                let dem = r[format!("{c}.COUNT.group")]
-                    .as_str()
-                    .and_then(|s| s.parse::<usize>().ok());
+                let dem = dem_nhom(r, c, i);
                 dem_tay[i] = dem.is_none().then_some(ra.len());
                 ra.push(Muc::Nhom {
                     label,
@@ -507,6 +599,130 @@ pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, 
         });
     }
     (ra, cur)
+}
+
+/// Most values `gia_tri_cot` returns.
+pub const TOI_DA_GIA_TRI_COT: usize = 200;
+
+/// The query behind the value suggestions of the Filters panel: orders counted per value of one
+/// column, collapsed so SharePoint sends one row per group.
+pub fn viewxml_gia_tri_cot(cot: &str, cots: &[Cot]) -> Result<String, String> {
+    let c = tim(cots, cot, "Gợi ý giá trị")?;
+    if c.kieu == "multiline" {
+        return Err(format!("Gợi ý giá trị: cột `{cot}` là cột nhiều dòng"));
+    }
+    let t = esc(cot);
+    Ok(format!(
+        "<View><ViewFields><FieldRef Name=\"{t}\"/></ViewFields><Query><GroupBy Collapse=\"TRUE\" GroupLimit=\"{TOI_DA_GIA_TRI_COT}\"><FieldRef Name=\"{t}\"/></GroupBy></Query><Aggregations Value=\"On\"><FieldRef Name=\"ID\" Type=\"COUNT\"/></Aggregations><RowLimit Paged=\"TRUE\">{TOI_DA_GIA_TRI_COT}</RowLimit></View>"
+    ))
+}
+
+/// `(value, orders)` per group row of that query; `""` is the empty cell. Equal labels (SharePoint
+/// splits groups and repeats a group's count on its rows) keep the largest count; at most `TOI_DA_GIA_TRI_COT` values.
+pub fn doc_gia_tri_cot(rows: &[Value], cot: &str) -> Vec<(String, usize)> {
+    let mut ra: Vec<(String, usize)> = Vec::new();
+    for r in rows {
+        let hien = r[format!("{cot}.groupdisp")].as_str().unwrap_or("");
+        let nhan = if hien.is_empty() {
+            o_chu(crate::che_do_xem::gia_tri(r, cot))
+        } else {
+            hien.to_string()
+        };
+        // A row with no group size is not a group (a footer, say).
+        let Some(dem) = dem_nhom(r, cot, 0) else {
+            continue;
+        };
+        match ra.iter_mut().find(|(n, _)| *n == nhan) {
+            Some(x) => x.1 = x.1.max(dem),
+            None => ra.push((nhan, dem)),
+        }
+    }
+    ra.truncate(TOI_DA_GIA_TRI_COT);
+    ra
+}
+
+/// Where a multi-value grouping goes on: the group, the `NextHref` of the page being read inside
+/// it (`""` for its first), the labels of the deeper level the page ended in, and how many rows of
+/// that page are already shown.
+pub type ViTri = (usize, String, Vec<String>, usize);
+
+/// Rows, items and where the next page goes on.
+pub type PhanNhieu = (Vec<Value>, Vec<Muc>, Option<ViTri>);
+
+/// One page of a level-1 grouping by a multi-value column. SharePoint cuts the groups of such a
+/// column into fragments and lists each order once, so every value gets its own query: an order sits
+/// in the group of each of its values. `gia_tri` are the group values (`""` last, the empty
+/// group); `lay(group, href, limit)` runs that group's query. Every query asks for `lo` rows (a
+/// `NextHref` is never replayed with another `RowLimit`); rows past the page stay out through the
+/// position in `ViTri`. `nhom2` are the deeper levels.
+pub fn xep_trang_nhieu(
+    gia_tri: &[String],
+    nhom2: &[String],
+    lo: usize,
+    bat_dau: ViTri,
+    mut lay: impl FnMut(usize, &str, usize) -> Result<Trang, String>,
+) -> Result<PhanNhieu, String> {
+    let (mut gi, mut href, mut truoc, mut bo) = bat_dau;
+    let (mut dong, mut muc, mut tiep): (Vec<Value>, Vec<Muc>, Option<ViTri>) =
+        (vec![], vec![], None);
+    while gi < gia_tri.len() && dong.len() < lo {
+        let t = lay(gi, &href, lo)?;
+        let lay_n = (lo - dong.len()).min(t.dong.len().saturating_sub(bo));
+        if lay_n > 0 {
+            let nhan = if gia_tri[gi].is_empty() {
+                "(Trống)".to_string()
+            } else {
+                gia_tri[gi].clone()
+            };
+            if href.is_empty() && bo == 0 {
+                muc.push(Muc::Nhom {
+                    label: nhan.clone(),
+                    count: t.tong.unwrap_or(t.dong.len()),
+                    level: 1,
+                });
+            }
+            let rows = t.dong[bo..bo + lay_n].to_vec();
+            let (m, cuoi) = xep_muc(&rows, nhom2, &truoc);
+            let goc = dong.len();
+            muc.extend(m.into_iter().map(|x| match x {
+                Muc::Nhom {
+                    label,
+                    count,
+                    level,
+                } => Muc::Nhom {
+                    label,
+                    count,
+                    level: level + 1,
+                },
+                Muc::Don { chi_so, mut nhom } => {
+                    nhom.insert(0, nhan.clone());
+                    Muc::Don {
+                        chi_so: chi_so + goc,
+                        nhom,
+                    }
+                }
+            }));
+            dong.extend(rows);
+            if bo + lay_n < t.dong.len() {
+                tiep = Some((gi, href.clone(), cuoi, bo + lay_n));
+                break;
+            }
+            if let Some(h) = t.tiep {
+                tiep = Some((gi, h, cuoi, 0));
+                break;
+            }
+        }
+        (gi, href, truoc, bo) = (gi + 1, String::new(), vec![], 0);
+    }
+    // The page is full: another page exists only if a group left has an order.
+    while tiep.is_none() && gi < gia_tri.len() {
+        if lay(gi, "", 1)?.dong.is_empty() {
+            gi += 1;
+        } else {
+            tiep = Some((gi, String::new(), vec![], 0));
+        }
+    }
+    Ok((dong, muc, tiep))
 }
 
 #[cfg(test)]
@@ -531,7 +747,10 @@ mod tests {
     fn cots() -> Vec<Cot> {
         vec![
             cot("TT", "choice", false),
-            cot("LOAI", "multichoice", true),
+            Cot {
+                gia_tri: vec!["k".into()],
+                ..cot("LOAI", "multichoice", true)
+            },
             cot("HAN", "date", false),
             cot("NL", "person", true),
             cot("Title", "text", false),
@@ -777,5 +996,189 @@ mod tests {
             Some(7)
         );
         assert_eq!(doc_tong(&json!({})), None);
+    }
+
+    #[test]
+    fn the_total_of_a_nometadata_page_is_on_every_row() {
+        let v = json!({"Row": [{"ID": "9", "ID.COUNT": "3675"}, {"ID": "8", "ID.COUNT": "3675"}], "LastRow": 100});
+        assert_eq!(doc_tong(&v), Some(3675));
+        assert_eq!(doc_tong(&json!({"Row": [], "LastRow": 100})), None);
+    }
+
+    fn rg(id: &str, a: &str, b: &str, na: &str, nb: &str) -> Value {
+        json!({"ID": id, "TT": a, "HAN": b, "TT.COUNT.group": na, "HAN.COUNT.group2": nb})
+    }
+
+    #[test]
+    fn every_row_carries_the_group_size_and_a_header_starts_where_the_label_changes() {
+        let nhom = ["TT".to_string(), "HAN".to_string()];
+        let rows = [
+            rg("1", "A", "x", "3", "2"),
+            rg("2", "A", "x", "3", "2"),
+            rg("3", "A", "y", "3", "1"),
+            rg("4", "B", "y", "1", "1"),
+        ];
+        let (m, fin) = xep_muc(&rows, &nhom, &[]);
+        let nh = |l: &str, c, v| Muc::Nhom {
+            label: l.into(),
+            count: c,
+            level: v,
+        };
+        assert_eq!(m.len(), 4 + 5, "{m:?}");
+        assert_eq!(m[0], nh("A", 3, 1));
+        assert_eq!(m[1], nh("x", 2, 2));
+        assert_eq!(m[4], nh("y", 1, 2));
+        // The second level restarts under a new first level even when its label repeats.
+        assert_eq!(m[6], nh("B", 1, 1));
+        assert_eq!(m[7], nh("y", 1, 2));
+        assert_eq!(fin, ["B", "y"]);
+        // The next page goes on in B/y without headers, and a new B/z starts a level-2 header.
+        let (m, _) = xep_muc(&[rg("5", "B", "y", "2", "1")], &nhom, &fin);
+        assert_eq!(m.len(), 1);
+    }
+
+    fn ds(ids: &[&str], tiep: Option<&str>, tong: usize) -> Trang {
+        Trang {
+            dong: ids.iter().map(|i| json!({"ID": i})).collect(),
+            tiep: tiep.map(String::from),
+            tong: Some(tong),
+        }
+    }
+
+    #[test]
+    fn a_multi_value_column_is_one_query_per_value_and_an_order_sits_in_each_group() {
+        let gt: Vec<String> = ["A", "B", ""].map(String::from).to_vec();
+        let mut goi = vec![];
+        let (dong, muc, tiep) =
+            xep_trang_nhieu(&gt, &[], 3, (0, String::new(), vec![], 0), |g, h, lo| {
+                goi.push((g, h.to_string(), lo));
+                Ok(match g {
+                    0 => ds(&["1", "2"], None, 2),
+                    1 => ds(&["1", "3"], None, 2),
+                    _ => unreachable!(),
+                })
+            })
+            .unwrap();
+        // Order 1 is in A and in B; every query asks for the full page and the page stops after
+        // the first row of B, whose second row stays out through the position.
+        assert_eq!(goi, [(0, String::new(), 3), (1, String::new(), 3)]);
+        assert_eq!(dong.len(), 3);
+        assert_eq!(
+            muc[0],
+            Muc::Nhom {
+                label: "A".into(),
+                count: 2,
+                level: 1
+            }
+        );
+        assert_eq!(
+            muc[4],
+            Muc::Don {
+                chi_so: 2,
+                nhom: vec!["B".into()]
+            }
+        );
+        assert_eq!(tiep, Some((1, String::new(), vec![], 1)));
+        // The next page resumes inside B with no second header, then the empty group.
+        let (dong, muc, tiep) =
+            xep_trang_nhieu(&gt, &[], 5, (1, String::new(), vec![], 1), |g, h, _| {
+                Ok(match (g, h) {
+                    (1, "") => ds(&["1", "3"], None, 2),
+                    (2, "") => ds(&["9"], None, 1),
+                    _ => unreachable!(),
+                })
+            })
+            .unwrap();
+        assert_eq!(dong.len(), 2);
+        assert_eq!(
+            muc[1],
+            Muc::Nhom {
+                label: "(Trống)".into(),
+                count: 1,
+                level: 1
+            }
+        );
+        assert_eq!(muc.len(), 3);
+        assert_eq!(tiep, None);
+    }
+
+    #[test]
+    fn a_full_page_has_a_next_one_only_when_a_group_left_has_an_order() {
+        let gt: Vec<String> = ["A", "B", ""].map(String::from).to_vec();
+        let tay = |co_b: bool| {
+            xep_trang_nhieu(&gt, &[], 1, (0, String::new(), vec![], 0), |g, _, _| {
+                Ok(match g {
+                    0 => ds(&["1"], None, 1),
+                    1 if co_b => ds(&["2"], None, 1),
+                    _ => ds(&[], None, 0),
+                })
+            })
+            .unwrap()
+            .2
+        };
+        assert_eq!(tay(false), None);
+        assert_eq!(tay(true), Some((1, String::new(), vec![], 0)));
+    }
+
+    #[test]
+    fn grouping_by_a_multi_value_column_runs_a_filtered_query_and_refuses_the_other_cases() {
+        let c = cots();
+        let b = ba(json!({"nhom": [{"cot": "LOAI"}, {"cot": "TT"}], "loc": {"TT": ["A"]}}));
+        let x = viewxml_nhom(&b, &["Title".into()], &c, &ctx(&[]), 7, "k").unwrap();
+        assert!(!x.contains("<FieldRef Name=\"LOAI\" Ascending"), "{x}");
+        assert!(x.contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"TT\"/></GroupBy>"));
+        assert!(
+            x.contains("<Eq><FieldRef Name=\"LOAI\"/><Value Type=\"MultiChoice\">k</Value></Eq>")
+        );
+        assert!(x.contains("<And>") && x.contains(">A</Value>"));
+        let y = viewxml_nhom(&b, &["Title".into()], &c, &ctx(&[]), 7, "").unwrap();
+        assert!(y.contains("<IsNull><FieldRef Name=\"LOAI\"/></IsNull>"));
+        let mut b = BoBa::default();
+        let e = b
+            .ghi_de(&json!({"nhom": [{"cot": "TT"}, {"cot": "LOAI"}]}), &cots())
+            .unwrap_err();
+        assert!(e.contains("cấp 1"), "{e}");
+        let e = b
+            .ghi_de(&json!({"nhom": [{"cot": "NL"}]}), &cots())
+            .unwrap_err();
+        assert!(e.contains("nhiều giá trị `NL`"), "{e}");
+    }
+
+    #[test]
+    fn kiem_nhom_refuses_what_a_saved_view_or_a_built_in_one_may_carry() {
+        // A triple that did not go through `ghi_de` (a saved view, Tiến độ) is checked too.
+        let b = |c: &str| BoBa {
+            nhom: vec![c.into()],
+            ..BoBa::default()
+        };
+        assert!(b("LOAI").kiem_nhom(&cots()).is_ok());
+        assert!(
+            b("NL")
+                .kiem_nhom(&cots())
+                .unwrap_err()
+                .contains("nhiều giá trị `NL`")
+        );
+        let mut trong = cots();
+        trong[1].gia_tri.clear();
+        let e = b("LOAI").kiem_nhom(&trong).unwrap_err();
+        assert!(e.contains("cột `LOAI` chưa có danh sách giá trị"), "{e}");
+    }
+
+    #[test]
+    fn value_suggestions_come_from_one_collapsed_group_by_and_keep_the_largest_count_of_a_label() {
+        let x = viewxml_gia_tri_cot("NL", &cots()).unwrap();
+        assert!(x.contains(
+            "<GroupBy Collapse=\"TRUE\" GroupLimit=\"200\"><FieldRef Name=\"NL\"/></GroupBy>"
+        ));
+        assert!(viewxml_gia_tri_cot("CY", &cots()).is_err());
+        let rows = [
+            json!({"NL": "An", "NL.COUNT.group": "3"}),
+            json!({"NL": "", "NL.COUNT.group": "2"}),
+            json!({"NL.groupdisp": "An", "NL.COUNT.group": "1"}),
+        ];
+        assert_eq!(
+            doc_gia_tri_cot(&rows, "NL"),
+            [("An".to_string(), 3), (String::new(), 2)]
+        );
     }
 }
