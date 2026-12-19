@@ -35,7 +35,7 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
             _ => json!({ "so_don": 0, "cap_nhat": null, "dang_lap": false, "kich_thuoc": 0 }),
         });
     }
-    let kho = Kho::mo(&thu_muc, &nguon.list_id, &nguon.ten, &tk.nhan, &nguon.vai)?;
+    let mut kho = Kho::mo(&thu_muc, &nguon.list_id, &nguon.ten, &tk.nhan, &nguon.vai)?;
     if lenh == "xoa" {
         return Ok(json!({ "da_xoa": kho.xoa()? }));
     }

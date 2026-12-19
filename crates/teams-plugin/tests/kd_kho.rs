@@ -136,8 +136,10 @@ fn kd_16_dang_xuat_xoa_kho_cua_tai_khoan_do() {
     assert!(ok, "{loi}");
     let (_, out, _) = chay(&rig, &["kho", "trang-thai", "N1", "AI"]);
     assert_eq!(out["so_don"], 2);
-    let con_lai: Kho = Kho::mo(&rig.data(), "l1", "N1", "Nguoi", &vai_n1()).unwrap();
-    assert_eq!(con_lai.trang_thai().unwrap().so_don, 0);
+    assert_eq!(
+        teams_graph::kho::xoa_tai_khoan(&rig.data(), "Nguoi").unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -148,8 +150,7 @@ fn kd_16_dang_xuat_tat_ca_xoa_moi_kho() {
     let (ok, _, loi) = chay(&rig, &["tab", "tai-khoan", "dang-xuat-tat-ca"]);
     assert!(ok, "{loi}");
     for tk in ["AI", "Nguoi"] {
-        let k = Kho::mo(&rig.data(), "l1", "N1", tk, &vai_n1()).unwrap();
-        assert_eq!(k.trang_thai().unwrap().so_don, 0);
+        assert_eq!(teams_graph::kho::xoa_tai_khoan(&rig.data(), tk).unwrap(), 0);
     }
 }
 

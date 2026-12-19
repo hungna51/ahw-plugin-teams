@@ -7,7 +7,11 @@
 
 use crate::nguon::Vai;
 use crate::parse_graph::{bo_dau, bo_html};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use crate::tai_khoan::SoTaiKhoan;
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+    params_from_iter,
+};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -117,6 +121,38 @@ pub struct Kho {
     conn: Connection,
     khoa: String,
     tep: PathBuf,
+    mo_ta: MoTa,
+}
+
+/// What it takes to open the same store again after the file was replaced.
+#[derive(Clone)]
+struct MoTa {
+    thu_muc: PathBuf,
+    list_id: String,
+    nguon: String,
+    tai_khoan: String,
+    vai: String,
+}
+
+/// An internal error that remembers whether the file looks corrupt.
+struct Loi {
+    msg: String,
+    hong: bool,
+}
+
+impl From<rusqlite::Error> for Loi {
+    fn from(e: rusqlite::Error) -> Self {
+        Self {
+            hong: la_tep_hong(&e),
+            msg: loi(e),
+        }
+    }
+}
+
+impl From<String> for Loi {
+    fn from(msg: String) -> Self {
+        Self { msg, hong: false }
+    }
 }
 
 /// True when the data folder already has a store file.
@@ -131,13 +167,21 @@ fn ket_noi(tep: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     // Deleted names must not linger in free pages.
     conn.pragma_update(None, "secure_delete", "ON")?;
-    let phien_ban: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if phien_ban != 0 && phien_ban != PHIEN_BAN_GIAN_DO {
-        // Unknown schema: the store is only a copy, so rebuild it.
-        conn.execute_batch("DROP TABLE IF EXISTS kho_don; DROP TABLE IF EXISTS kho_meta;")?;
+    let doc = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+    // Only a fresh or foreign file takes the write lock; a normal open stays a reader.
+    if doc(&conn)? != PHIEN_BAN_GIAN_DO {
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        let hien = doc(&tx)?;
+        if hien != PHIEN_BAN_GIAN_DO {
+            if hien != 0 {
+                // Unknown schema: the store is only a copy, so rebuild it.
+                tx.execute_batch("DROP TABLE IF EXISTS kho_don; DROP TABLE IF EXISTS kho_meta;")?;
+            }
+            tx.execute_batch(GIAN_DO)?;
+            tx.pragma_update(None, "user_version", PHIEN_BAN_GIAN_DO)?;
+        }
+        tx.commit()?;
     }
-    conn.execute_batch(GIAN_DO)?;
-    conn.pragma_update(None, "user_version", PHIEN_BAN_GIAN_DO)?;
     Ok(conn)
 }
 
@@ -148,6 +192,20 @@ fn la_tep_hong(e: &rusqlite::Error) -> bool {
     )
 }
 
+/// Moves a corrupt store aside as `.hong`. Says so when another program holds the file.
+fn doi_ten_hong(thu_muc: &Path) -> Result<(), String> {
+    const GIU: &str = "đang bị chương trình khác giữ. Hãy đóng chương trình đó rồi thử lại.";
+    let tep = thu_muc.join(TEN_TEP);
+    let hong = thu_muc.join(format!("{TEN_TEP}.hong"));
+    if hong.exists() && std::fs::remove_file(&hong).is_err() {
+        return Err(format!("Không xóa được tệp kho hỏng cũ vì {GIU}"));
+    }
+    for hau_to in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(thu_muc.join(format!("{TEN_TEP}{hau_to}")));
+    }
+    std::fs::rename(&tep, &hong).map_err(|_| format!("Kho đơn trên máy bị hỏng nhưng tệp {GIU}"))
+}
+
 /// Opens the shared file. A corrupt one is renamed to `.hong` and a new one is made.
 fn mo_ket_noi(thu_muc: &Path) -> Result<(Connection, PathBuf), String> {
     std::fs::create_dir_all(thu_muc).map_err(|_| "Không tạo được thư mục dữ liệu của kho đơn.")?;
@@ -155,13 +213,7 @@ fn mo_ket_noi(thu_muc: &Path) -> Result<(Connection, PathBuf), String> {
     match ket_noi(&tep) {
         Ok(c) => Ok((c, tep)),
         Err(e) if la_tep_hong(&e) => {
-            let hong = thu_muc.join(format!("{TEN_TEP}.hong"));
-            let _ = std::fs::remove_file(&hong);
-            for hau_to in ["-wal", "-shm"] {
-                let _ = std::fs::remove_file(thu_muc.join(format!("{TEN_TEP}{hau_to}")));
-            }
-            std::fs::rename(&tep, &hong)
-                .map_err(|_| "Kho đơn trên máy bị hỏng và không đổi tên được tệp.".to_string())?;
+            doi_ten_hong(thu_muc)?;
             Ok((ket_noi(&tep).map_err(loi)?, tep))
         }
         Err(e) => Err(loi(e)),
@@ -177,9 +229,56 @@ fn chuoi_vai(vai: &BTreeMap<Vai, String>) -> String {
     serde_json::to_string(&cac).unwrap_or_default()
 }
 
+type DongMeta = (String, i64, i64);
+
+fn doc_meta(c: &Connection, khoa: &str) -> rusqlite::Result<Option<DongMeta>> {
+    c.query_row(
+        "SELECT vai, phien_ban, phien_ban_bo_dau FROM kho_meta WHERE khoa = ?1",
+        [khoa],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
+/// Drops stores whose account label is no longer in `accounts.json` (left behind by a failed
+/// sign-out clean-up). With no readable account list nothing is dropped.
+fn xoa_mo_coi(conn: &Connection, thu_muc: &Path) -> rusqlite::Result<()> {
+    if !thu_muc.join("accounts.json").is_file() {
+        return Ok(());
+    }
+    let Ok(so) = SoTaiKhoan::doc(thu_muc) else {
+        return Ok(());
+    };
+    let nhan: Vec<&str> = so.tai_khoan.iter().map(|t| t.nhan.as_str()).collect();
+    let dk = if nhan.is_empty() {
+        "1 = 1".to_string()
+    } else {
+        format!("tai_khoan NOT IN ({})", vec!["?"; nhan.len()].join(","))
+    };
+    let co: bool = conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM kho_meta WHERE {dk})"),
+        params_from_iter(&nhan),
+        |r| r.get(0),
+    )?;
+    if !co {
+        return Ok(());
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute(
+        &format!("DELETE FROM kho_don WHERE khoa IN (SELECT khoa FROM kho_meta WHERE {dk})"),
+        params_from_iter(&nhan),
+    )?;
+    tx.execute(
+        &format!("DELETE FROM kho_meta WHERE {dk}"),
+        params_from_iter(&nhan),
+    )?;
+    tx.commit()
+}
+
 impl Kho {
     /// Opens the store of one (source, account). Applies the rebuild rules (spec G15 điều 2.4):
     /// changed roles or schema version drop this key's rows; changed fold version recomputes `tim`.
+    /// A corrupt file is moved aside once and the open is tried again.
     pub fn mo(
         thu_muc: &Path,
         list_id: &str,
@@ -187,107 +286,139 @@ impl Kho {
         tai_khoan: &str,
         vai: &BTreeMap<Vai, String>,
     ) -> Result<Self, String> {
-        let (mut conn, tep) = mo_ket_noi(thu_muc)?;
-        let khoa = khoa(list_id, tai_khoan);
-        let vai = chuoi_vai(vai);
-        let tx = conn.transaction().map_err(loi)?;
-        let cu: Option<(String, i64, i64)> = tx
-            .query_row(
-                "SELECT vai, phien_ban, phien_ban_bo_dau FROM kho_meta WHERE khoa = ?1",
-                [&khoa],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(loi)?;
-        match cu {
-            Some((v, pb, pbd)) if v == vai && pb == PHIEN_BAN_GIAN_DO => {
-                if pbd != PHIEN_BAN_BO_DAU {
-                    tinh_lai_tim(&tx, &khoa).map_err(loi)?;
-                }
+        let mo_ta = MoTa {
+            thu_muc: thu_muc.to_path_buf(),
+            list_id: list_id.to_string(),
+            nguon: nguon.to_string(),
+            tai_khoan: tai_khoan.to_string(),
+            vai: chuoi_vai(vai),
+        };
+        match Self::mo_mot_lan(mo_ta.clone()) {
+            Err(l) if l.hong => {
+                doi_ten_hong(&mo_ta.thu_muc)?;
+                Self::mo_mot_lan(mo_ta).map_err(|l| l.msg)
             }
-            _ => {
-                tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&khoa])
-                    .map_err(loi)?;
+            kq => kq.map_err(|l| l.msg),
+        }
+    }
+
+    fn mo_mot_lan(mo_ta: MoTa) -> Result<Self, Loi> {
+        let (mut conn, tep) = mo_ket_noi(&mo_ta.thu_muc)?;
+        let khoa = khoa(&mo_ta.list_id, &mo_ta.tai_khoan);
+        let dung = |cu: &Option<DongMeta>| matches!(cu, Some((v, pb, _)) if *v == mo_ta.vai && *pb == PHIEN_BAN_GIAN_DO);
+        // Read first: a normal open must not take the write lock.
+        let cu = doc_meta(&conn, &khoa)?;
+        if !dung(&cu) || cu.as_ref().is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let cu = doc_meta(&tx, &khoa)?;
+            if dung(&cu) {
+                if cu.is_some_and(|c| c.2 != PHIEN_BAN_BO_DAU) {
+                    tinh_lai_tim(&tx, &khoa)?;
+                }
+            } else {
+                tx.execute("DELETE FROM kho_don WHERE khoa = ?1", [&khoa])?;
                 tx.execute(
                     "INSERT OR REPLACE INTO kho_meta VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?5, ?6, 'dang_lap')",
-                    params![khoa, nguon, tai_khoan, vai, PHIEN_BAN_GIAN_DO, PHIEN_BAN_BO_DAU],
-                )
-                .map_err(loi)?;
+                    params![
+                        khoa,
+                        mo_ta.nguon,
+                        mo_ta.tai_khoan,
+                        mo_ta.vai,
+                        PHIEN_BAN_GIAN_DO,
+                        PHIEN_BAN_BO_DAU
+                    ],
+                )?;
             }
+            tx.commit()?;
         }
-        tx.commit().map_err(loi)?;
-        Ok(Self { conn, khoa, tep })
+        xoa_mo_coi(&conn, &mo_ta.thu_muc)?;
+        Ok(Self {
+            conn,
+            khoa,
+            tep,
+            mo_ta,
+        })
+    }
+
+    /// Runs `f`; on a corrupt-file error moves the file aside, reopens, and runs `f` once more.
+    fn thu_lai<T>(&mut self, f: impl Fn(&mut Kho) -> Result<T, Loi>) -> Result<T, String> {
+        match f(self) {
+            Err(l) if l.hong => {
+                // Let go of the file first: a held file cannot be renamed.
+                self.conn = Connection::open_in_memory().map_err(loi)?;
+                doi_ten_hong(&self.mo_ta.thu_muc)?;
+                *self = Self::mo_mot_lan(self.mo_ta.clone()).map_err(|l| l.msg)?;
+                f(self).map_err(|l| l.msg)
+            }
+            kq => kq.map_err(|l| l.msg),
+        }
     }
 
     /// Writes a batch in one transaction: all of it or none. A repeated `id` replaces the old row.
     pub fn ghi_lo(&mut self, lo: &[BanGhi]) -> Result<(), String> {
-        let tx = self.conn.transaction().map_err(loi)?;
-        {
-            let mut cau = tx
-                .prepare_cached(
+        self.thu_lai(|k| {
+            let tx = k.conn.transaction()?;
+            {
+                let mut cau = tx.prepare_cached(
                     "INSERT OR REPLACE INTO kho_don VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                )
-                .map_err(loi)?;
-            for b in lo {
-                cau.execute(params![
-                    self.khoa,
-                    b.id,
-                    b.ma,
-                    b.nguoi_lam,
-                    b.nguoi_check,
-                    b.chu_y,
-                    b.tim,
-                    b.sua
-                ])
-                .map_err(loi)?;
+                )?;
+                for b in lo {
+                    cau.execute(params![
+                        k.khoa,
+                        b.id,
+                        b.ma,
+                        b.nguoi_lam,
+                        b.nguoi_check,
+                        b.chu_y,
+                        b.tim,
+                        b.sua
+                    ])?;
+                }
             }
-        }
-        tx.commit().map_err(loi)
+            Ok(tx.commit()?)
+        })
     }
 
-    pub fn lay(&self, id: i64) -> Result<Option<BanGhi>, String> {
-        self.conn
-            .query_row(
-                "SELECT id, ma, nguoi_lam, nguoi_check, chu_y, sua, tim FROM kho_don WHERE khoa = ?1 AND id = ?2",
-                params![self.khoa, id],
-                |r| {
-                    Ok(BanGhi {
-                        id: r.get(0)?,
-                        ma: r.get(1)?,
-                        nguoi_lam: r.get(2)?,
-                        nguoi_check: r.get(3)?,
-                        chu_y: r.get(4)?,
-                        sua: r.get(5)?,
-                        tim: r.get(6)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(loi)
+    pub fn lay(&mut self, id: i64) -> Result<Option<BanGhi>, String> {
+        self.thu_lai(|k| {
+            Ok(k.conn
+                .query_row(
+                    "SELECT id, ma, nguoi_lam, nguoi_check, chu_y, sua, tim FROM kho_don WHERE khoa = ?1 AND id = ?2",
+                    params![k.khoa, id],
+                    |r| {
+                        Ok(BanGhi {
+                            id: r.get(0)?,
+                            ma: r.get(1)?,
+                            nguoi_lam: r.get(2)?,
+                            nguoi_check: r.get(3)?,
+                            chu_y: r.get(4)?,
+                            sua: r.get(5)?,
+                            tim: r.get(6)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
     }
 
-    pub fn trang_thai(&self) -> Result<TrangThai, String> {
-        let so_don = self
-            .conn
-            .query_row(
+    pub fn trang_thai(&mut self) -> Result<TrangThai, String> {
+        self.thu_lai(|k| {
+            let so_don = k.conn.query_row(
                 "SELECT COUNT(*) FROM kho_don WHERE khoa = ?1",
-                [&self.khoa],
+                [&k.khoa],
                 |r| r.get(0),
-            )
-            .map_err(loi)?;
-        let (cap_nhat, tt): (Option<String>, String) = self
-            .conn
-            .query_row(
+            )?;
+            let (cap_nhat, tt): (Option<String>, String) = k.conn.query_row(
                 "SELECT cap_nhat, trang_thai FROM kho_meta WHERE khoa = ?1",
-                [&self.khoa],
+                [&k.khoa],
                 |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(loi)?;
-        Ok(TrangThai {
-            so_don,
-            cap_nhat,
-            dang_lap: tt == "dang_lap",
-            kich_thuoc: std::fs::metadata(&self.tep).map(|m| m.len()).unwrap_or(0),
+            )?;
+            Ok(TrangThai {
+                so_don,
+                cap_nhat,
+                dang_lap: tt == "dang_lap",
+                kich_thuoc: std::fs::metadata(&k.tep).map(|m| m.len()).unwrap_or(0),
+            })
         })
     }
 
@@ -297,18 +428,28 @@ impl Kho {
     }
 }
 
-fn tinh_lai_tim(tx: &rusqlite::Transaction, khoa: &str) -> rusqlite::Result<()> {
-    let hang: Vec<(i64, String, String, String, String)> = tx
-        .prepare("SELECT id, ma, nguoi_lam, nguoi_check, chu_y FROM kho_don WHERE khoa = ?1")?
-        .query_map([khoa], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    for (id, ma, nl, nc, cy) in hang {
-        tx.execute(
-            "UPDATE kho_don SET tim = ?1 WHERE khoa = ?2 AND id = ?3",
-            params![chuoi_tim(&ma, &nl, &nc, &cy), khoa, id],
-        )?;
+/// Recomputes `tim` in pages of 5000 rows keyed on `id`, inside the caller's transaction.
+fn tinh_lai_tim(tx: &Transaction, khoa: &str) -> rusqlite::Result<()> {
+    type Hang = (i64, String, String, String, String);
+    let mut sau = i64::MIN;
+    loop {
+        let hang: Vec<Hang> = tx
+            .prepare_cached(
+                "SELECT id, ma, nguoi_lam, nguoi_check, chu_y FROM kho_don
+                 WHERE khoa = ?1 AND id > ?2 ORDER BY id LIMIT 5000",
+            )?
+            .query_map(params![khoa, sau], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let Some(cuoi) = hang.last() else { break };
+        sau = cuoi.0;
+        for (id, ma, nl, nc, cy) in hang {
+            tx.execute(
+                "UPDATE kho_don SET tim = ?1 WHERE khoa = ?2 AND id = ?3",
+                params![chuoi_tim(&ma, &nl, &nc, &cy), khoa, id],
+            )?;
+        }
     }
     tx.execute(
         "UPDATE kho_meta SET phien_ban_bo_dau = ?1 WHERE khoa = ?2",
@@ -317,9 +458,11 @@ fn tinh_lai_tim(tx: &rusqlite::Transaction, khoa: &str) -> rusqlite::Result<()> 
     Ok(())
 }
 
-/// Deletes the stores matching `dieu_kien` on `kho_meta` (one bound text), orders first.
+/// Deletes the stores matching `dieu_kien` on `kho_meta` (one bound text), orders first,
+/// both tables in one transaction.
 fn xoa_cac(conn: &Connection, dieu_kien: &str, gia_tri: &str) -> Result<i64, String> {
-    let da_xoa = conn
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(loi)?;
+    let da_xoa = tx
         .execute(
             &format!(
                 "DELETE FROM kho_don WHERE khoa IN (SELECT khoa FROM kho_meta WHERE {dieu_kien})"
@@ -327,21 +470,25 @@ fn xoa_cac(conn: &Connection, dieu_kien: &str, gia_tri: &str) -> Result<i64, Str
             [gia_tri],
         )
         .map_err(loi)?;
-    conn.execute(
+    tx.execute(
         &format!("DELETE FROM kho_meta WHERE {dieu_kien}"),
         [gia_tri],
     )
     .map_err(loi)?;
+    tx.commit().map_err(loi)?;
     // Fold the WAL back so deleted names do not stay in the side file.
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     Ok(da_xoa as i64)
 }
 
-/// Deletes every store of one account label (sign-out, spec G15 điều 6). No file means nothing to do.
+/// Deletes every store of one account label (sign-out, spec G15 điều 6), and any store whose
+/// account is gone. No file means nothing to do.
 pub fn xoa_tai_khoan(thu_muc: &Path, nhan: &str) -> Result<i64, String> {
     if !co_tep(thu_muc) {
         return Ok(0);
     }
     let (conn, _) = mo_ket_noi(thu_muc)?;
-    xoa_cac(&conn, "tai_khoan = ?1", nhan)
+    let n = xoa_cac(&conn, "tai_khoan = ?1", nhan)?;
+    xoa_mo_coi(&conn, thu_muc).map_err(loi)?;
+    Ok(n)
 }

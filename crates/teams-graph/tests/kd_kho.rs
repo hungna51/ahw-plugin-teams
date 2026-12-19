@@ -134,7 +134,7 @@ fn kd_02_giai_do_la_dung_lai() {
     sqlite(&dir)
         .pragma_update(None, "user_version", 999)
         .unwrap();
-    let k = mo(&dir, "L1", "tk", &vai());
+    let mut k = mo(&dir, "L1", "tk", &vai());
     assert_eq!(k.trang_thai().unwrap().so_don, 0);
     let v: i64 = sqlite(&dir)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -154,7 +154,7 @@ fn kd_02_doi_phien_ban_bo_dau_chi_tinh_lai_tim() {
     c.execute("UPDATE kho_meta SET phien_ban_bo_dau = 0", [])
         .unwrap();
     drop(c);
-    let k = mo(&dir, "L1", "tk", &vai());
+    let mut k = mo(&dir, "L1", "tk", &vai());
     let b = k.lay(1).unwrap().unwrap();
     assert_eq!(b.tim, "a-1 nguyen tuan toan le duc hung ghi chu");
     assert_eq!(b.ma, "A-1");
@@ -185,7 +185,7 @@ fn kd_02_tep_khong_chua_token_email_guid() {
 fn kd_03_hai_tai_khoan_khong_dung_chung_kho() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = mo(&dir, "L1", "A", &vai());
-    let b = mo(&dir, "L1", "B", &vai());
+    let mut b = mo(&dir, "L1", "B", &vai());
     a.ghi_lo(&[don(1, "A-1"), don(2, "A-2")]).unwrap();
     assert_eq!(a.trang_thai().unwrap().so_don, 2);
     assert_eq!(b.trang_thai().unwrap().so_don, 0);
@@ -245,4 +245,66 @@ fn kd_18_khong_panic_voi_du_lieu_la() {
     assert_eq!(k.lay(1).unwrap().unwrap().ma, "B");
     assert_eq!(k.lay(0).unwrap().unwrap().nguoi_lam, "");
     k.ghi_lo(&[]).unwrap();
+}
+
+#[test]
+fn kd_doc_khong_bi_chan_khi_co_giao_dich_ghi_dang_mo() {
+    let dir = tempfile::tempdir().unwrap();
+    mo(&dir, "L1", "tk", &vai());
+    let ghi = sqlite(&dir);
+    ghi.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let bat_dau = std::time::Instant::now();
+    let mut k = mo(&dir, "L1", "tk", &vai());
+    assert_eq!(k.trang_thai().unwrap().so_don, 0);
+    assert!(bat_dau.elapsed() < std::time::Duration::from_secs(2));
+    ghi.execute_batch("COMMIT").unwrap();
+}
+
+#[test]
+fn kd_kho_mo_coi_bi_don_khi_tai_khoan_khong_con() {
+    let dir = tempfile::tempdir().unwrap();
+    for tk in ["A", "B"] {
+        mo(&dir, "L1", tk, &vai()).ghi_lo(&[don(1, "X")]).unwrap();
+    }
+    let so = serde_json::json!({"tai_khoan": [{"nhan": "A", "id": "i", "ten": "t", "email": "e"}]});
+    fs::write(dir.path().join("accounts.json"), so.to_string()).unwrap();
+    let mut a = mo(&dir, "L1", "A", &vai());
+    assert_eq!(a.trang_thai().unwrap().so_don, 1);
+    let con: i64 = sqlite(&dir)
+        .query_row(
+            "SELECT COUNT(*) FROM kho_meta WHERE tai_khoan = 'B'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(con, 0);
+    let don_b: i64 = sqlite(&dir)
+        .query_row(
+            "SELECT COUNT(*) FROM kho_don WHERE khoa = ?1",
+            [kho::khoa("L1", "B")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(don_b, 0);
+}
+
+#[test]
+fn kd_trang_giua_tep_hong_thi_doi_ten_hong_va_dung_moi() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut k = mo(&dir, "L1", "tk", &vai());
+        k.ghi_lo(&(1..200).map(|i| don(i, "A")).collect::<Vec<_>>())
+            .unwrap();
+    }
+    let tep = dir.path().join("kho.sqlite");
+    let mut b = fs::read(&tep).unwrap();
+    assert!(b.len() > 8192);
+    for x in &mut b[4096..] {
+        *x = 0xAB;
+    }
+    fs::write(&tep, b).unwrap();
+    let mut k = mo(&dir, "L1", "tk", &vai());
+    assert!(dir.path().join("kho.sqlite.hong").is_file());
+    k.ghi_lo(&[don(1, "A")]).unwrap();
+    assert_eq!(k.trang_thai().unwrap().so_don, 1);
 }
