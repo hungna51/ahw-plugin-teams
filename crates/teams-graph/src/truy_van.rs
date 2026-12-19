@@ -45,7 +45,7 @@ impl TuongDoi {
         }
     }
 
-    fn ten(self) -> &'static str {
+    pub fn ten(self) -> &'static str {
         match self {
             Self::QuaHan => "qua_han",
             Self::HomNay => "hom_nay",
@@ -69,6 +69,9 @@ pub struct BoBa {
     /// Column and `true` for Z to A.
     pub sap_xep: Option<(String, bool)>,
     pub loc: BTreeMap<String, LocCot>,
+    /// A quick-filter tag (G14 điều 10): the column and the filters of the chosen tags, OR-ed,
+    /// and AND-ed with the view. Not part of a saved view.
+    pub tag: Option<(String, Vec<LocCot>)>,
 }
 
 /// A column that holds several values per order.
@@ -348,6 +351,14 @@ fn tuong_doi(c: &Cot, t: TuongDoi, cots: &[Cot], ctx: &CtxXml) -> Result<String,
     })
 }
 
+/// One column's filter as a CAML condition: its values OR-ed, or a relative date item.
+fn loc_caml(c: &Cot, l: &LocCot, cots: &[Cot], ctx: &CtxXml) -> Result<String, String> {
+    Ok(match l {
+        LocCot::TuongDoi(t) => tuong_doi(c, *t, cots, ctx)?,
+        LocCot::GiaTri(vs) => gom(vs.iter().map(|v| dieu_kien(c, v)).collect(), "Or"),
+    })
+}
+
 /// The `ViewXml` SharePoint runs. `cot_hien` are the columns of the table. Rows come newest first (by creation) unless a sort is asked.
 pub fn viewxml(
     ba: &BoBa,
@@ -388,18 +399,21 @@ fn viewxml_them(
         x += &format!("<FieldRef Name=\"{}\"/>", esc(c));
     }
     x += "</ViewFields><Query>";
-    let theo_cot: Vec<String> = ba
+    let mut theo_cot: Vec<String> = ba
         .loc
         .iter()
-        .map(|(ten, l)| {
-            let c = tim(cots, ten, "Lọc")?;
-            Ok(match l {
-                LocCot::TuongDoi(t) => tuong_doi(c, *t, cots, ctx)?,
-                LocCot::GiaTri(vs) => gom(vs.iter().map(|v| dieu_kien(c, v)).collect(), "Or"),
-            })
-        })
+        .map(|(ten, l)| loc_caml(tim(cots, ten, "Lọc")?, l, cots, ctx))
         .collect::<Result<_, String>>()?;
-    let mut theo_cot: Vec<String> = theo_cot;
+    if let Some((ten, ds)) = &ba.tag {
+        let c = tim(cots, ten, "Tag")?;
+        let dk: Vec<String> = ds
+            .iter()
+            .map(|l| loc_caml(c, l, cots, ctx))
+            .collect::<Result<_, String>>()?;
+        if !dk.is_empty() {
+            theo_cot.push(gom(dk, "Or"));
+        }
+    }
     theo_cot.extend(them);
     if !theo_cot.is_empty() {
         x += &format!("<Where>{}</Where>", gom(theo_cot, "And"));
@@ -816,6 +830,39 @@ mod tests {
             xml(&ba(json!({"loc": {"HAN": {"tuong_doi": "hom_nay"}}})))
                 .contains("<Eq><FieldRef Name=\"HAN\"/>")
         );
+    }
+
+    #[test]
+    fn a_tag_is_an_or_of_its_filters_and_is_anded_with_the_view() {
+        let mut b = ba(json!({"loc": {"NL": ["@Me"]}}));
+        b.tag = Some((
+            "TT".into(),
+            vec![
+                LocCot::GiaTri(vec!["A".into(), "".into()]),
+                LocCot::GiaTri(vec!["B".into()]),
+            ],
+        ));
+        let x = xml(&b);
+        assert!(
+            x.contains("<Includes><FieldRef Name=\"NL\" LookupId=\"TRUE\"/>"),
+            "{x}"
+        );
+        assert!(x.contains("<Or><Or><Eq><FieldRef Name=\"TT\"/><Value Type=\"Choice\">A</Value></Eq><IsNull><FieldRef Name=\"TT\"/></IsNull></Or><Eq><FieldRef Name=\"TT\"/><Value Type=\"Choice\">B</Value></Eq></Or>"), "{x}");
+        assert!(x.contains("<Where><And>"), "{x}");
+        // The overdue tag is the overdue date item, done statuses left out.
+        let mut o = BoBa {
+            tag: Some(("HAN".into(), vec![LocCot::TuongDoi(TuongDoi::QuaHan)])),
+            ..BoBa::default()
+        };
+        let y = xml(&o);
+        assert!(
+            y.contains("<Lt><FieldRef Name=\"HAN\"/>") && y.contains("<Neq>"),
+            "{y}"
+        );
+        // A tag on a column the list lacks is refused.
+        o.tag = Some(("ZZ".into(), vec![LocCot::GiaTri(vec!["x".into()])]));
+        let xong: Vec<String> = vec![];
+        assert!(viewxml(&o, &["Title".into()], &cots(), &ctx(&xong), 100).is_err());
     }
 
     #[test]
