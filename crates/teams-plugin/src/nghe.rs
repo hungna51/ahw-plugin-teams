@@ -629,9 +629,10 @@ impl Nghe {
         let rt = std::sync::Arc::clone(&self.rt);
         let gc = self.khach(&nhan)?;
         let toi = gc.tai_khoan().id.clone();
+        let nhom = rt.block_on(gc.nhom_cua_kenh(&n, &job.kenh))?;
         let url = format!(
             "/teams/{}/channels/{}/messages/{}/replies?$top=50",
-            n.nhom_id,
+            nhom,
             urlencoding::encode(&job.kenh),
             urlencoding::encode(&job.chuoi)
         );
