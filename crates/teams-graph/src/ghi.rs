@@ -428,7 +428,7 @@ impl GraphClient {
     ) -> Result<(), LoiTeams> {
         let goc = format!(
             "/teams/{}/channels/{}/messages/{}",
-            n.nhom_id,
+            self.nhom_cua_kenh(n, &h.channel_id).await?,
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );
@@ -450,7 +450,7 @@ impl GraphClient {
     pub async fn dang_tra_loi(&self, n: &Nguon, h: &HoiThoai, body: &str) -> Result<(), LoiTeams> {
         let url = format!(
             "/teams/{}/channels/{}/messages/{}/replies",
-            n.nhom_id,
+            self.nhom_cua_kenh(n, &h.channel_id).await?,
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );

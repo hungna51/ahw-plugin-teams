@@ -386,11 +386,32 @@ impl GraphClient {
         self.tai_chuoi_cua(n, &h).await
     }
 
+    /// The team that owns a thread's channel. An order's thread may live in another team than the
+    /// source's (the conversation column names only the team's internal id, not its Graph id),
+    /// and Graph answers 400 for a channel asked under the wrong team.
+    // shortcut: one channel listing per joined team on each call, source team first; cache the
+    // answer if a window reads many threads.
+    pub async fn nhom_cua_kenh(&self, n: &Nguon, kenh_id: &str) -> Result<String, LoiTeams> {
+        if kenh_id == n.kenh_id {
+            return Ok(n.nhom_id.clone());
+        }
+        let mut ds = vec![n.nhom_id.clone()];
+        ds.extend(self.nhom_cua_toi().await?.into_iter().map(|t| t.0));
+        for id in ds {
+            if let Ok(kenh) = self.kenh_cua_nhom(&id).await
+                && kenh.iter().any(|k| k.0 == kenh_id)
+            {
+                return Ok(id);
+            }
+        }
+        Ok(n.nhom_id.clone())
+    }
+
     /// One thread, oldest message first.
     pub async fn tai_chuoi_cua(&self, n: &Nguon, h: &HoiThoai) -> Result<Vec<TinNhan>, LoiTeams> {
         let goc = format!(
             "/teams/{}/channels/{}/messages/{}",
-            n.nhom_id,
+            self.nhom_cua_kenh(n, &h.channel_id).await?,
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );

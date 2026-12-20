@@ -224,3 +224,47 @@ fn i_tk_11_missing_client_id_points_at_the_settings() {
     );
     assert!(sv.requests().is_empty());
 }
+
+fn nguon(nhom: &str, kenh: &str) -> teams_graph::nguon::Nguon {
+    teams_graph::nguon::Nguon {
+        ten: "N".into(),
+        nhom_id: nhom.into(),
+        kenh_id: kenh.into(),
+        site_id: "s".into(),
+        list_id: "l".into(),
+        list_url: "u".into(),
+        vai: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn a_thread_channel_is_read_under_the_team_that_owns_it() {
+    let sv = FakeServer::start(vec![
+        token(),
+        route(
+            "GET /v1.0/me/joinedTeams",
+            "200 OK",
+            json!({"value": [{"id": "t1", "displayName": "A"}, {"id": "t2", "displayName": "B"}]}),
+        ),
+        route(
+            "GET /v1.0/teams/t0/channels",
+            "200 OK",
+            json!({"value": [{"id": "k0", "displayName": "K0"}]}),
+        ),
+        route(
+            "GET /v1.0/teams/t1/channels",
+            "200 OK",
+            json!({"value": [{"id": "k1", "displayName": "K1"}]}),
+        ),
+        route(
+            "GET /v1.0/teams/t2/channels",
+            "200 OK",
+            json!({"value": [{"id": "k2", "displayName": "K2"}]}),
+        ),
+    ]);
+    let (gc, n) = (client(&sv), nguon("t0", "k0"));
+    assert_eq!(gc.nhom_cua_kenh(&n, "k0").await.unwrap(), "t0");
+    assert_eq!(count(&sv, "GET "), 0, "the source channel needs no lookup");
+    assert_eq!(gc.nhom_cua_kenh(&n, "k2").await.unwrap(), "t2");
+    assert_eq!(gc.nhom_cua_kenh(&n, "lạ").await.unwrap(), "t0");
+}
