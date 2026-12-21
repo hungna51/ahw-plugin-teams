@@ -328,3 +328,79 @@ fn i_wf_03_a_block_parks_for_a_sign_in_and_the_listener_resumes_it() {
     wait_until("resume", || !n.of("resume").is_empty());
     assert_eq!(n.of("resume")[0]["key"], "auth:id-ai");
 }
+
+fn parked_with(config: Value, tra_loi: Vec<Value>) -> (Rig, FakeServer, Nghe) {
+    let (rig, sv) = server(vec![
+        don(7, Some("c1")),
+        route(REPLIES, "200 OK", json!({"value": tra_loi})),
+    ]);
+    let mut n = Nghe::start(&rig, &sv);
+    n.send(json!({ "blocks": [{ "id": "c1", "kind": "teams_cho_phan_hoi", "config": config }] }));
+    n.send(wait("k1", 7));
+    n.send(json!({ "ready": true }));
+    (rig, sv, n)
+}
+
+#[test]
+fn i_cp_08_tagging_the_second_account_resumes_and_notifies() {
+    let cfg = json!({ "tai_khoan": "AI", "tai_khoan_2": "Nguoi", "chu_ky_giay": 30 });
+    let (_rig, _sv, n) = parked_with(cfg, vec![tin("m1", 6, "id-khac", &["id-nguoi"])]);
+    wait_until("resume and notify", || {
+        !n.of("resume").is_empty() && !n.of("notify").is_empty()
+    });
+    assert_eq!(n.of("resume")[0]["key"], "k1");
+    let tb = &n.of("notify")[0];
+    assert_eq!(tb["block"], "c1");
+    assert_eq!(tb["key"], "k1");
+    let msg = tb["message"].as_str().unwrap();
+    assert!(msg.contains("AB-7") && msg.contains("tag"), "{msg}");
+}
+
+#[test]
+fn i_cp_09_self_message_from_either_watched_account_is_ignored() {
+    let cfg = json!({
+        "tai_khoan": "AI",
+        "tai_khoan_2": "Nguoi",
+        "bao_tin_moi": true,
+        "chu_ky_giay": 30
+    });
+    let (_rig, sv, n) = parked_with(
+        cfg,
+        vec![
+            tin("m1", 6, "id-ai", &["id-nguoi"]),
+            tin("m2", 7, "id-nguoi", &["id-ai"]),
+        ],
+    );
+    assert!(!resumed_after_two_cycles(&sv, &n), "{:?}", n.lines());
+    assert!(n.of("notify").is_empty(), "{:?}", n.lines());
+}
+
+#[test]
+fn i_cp_10_bao_tin_moi_notifies_without_resuming_and_deduplicates() {
+    let cfg = json!({
+        "tai_khoan": "AI",
+        "tai_khoan_2": "Nguoi",
+        "bao_tin_moi": true,
+        "chu_ky_giay": 30
+    });
+    let (_rig, sv, n) = parked_with(cfg, vec![tin("m1", 6, "id-khac", &[])]);
+    wait_until("notify", || !n.of("notify").is_empty());
+    assert!(!resumed_after_two_cycles(&sv, &n), "{:?}", n.lines());
+    let tbs = n.of("notify");
+    assert_eq!(tbs.len(), 1, "{tbs:?}");
+    let msg = tbs[0]["message"].as_str().unwrap();
+    assert!(msg.contains("AB-7") && msg.contains("tin m1"), "{msg}");
+}
+
+#[test]
+fn i_cp_11_untagged_message_stays_silent_when_bao_tin_moi_is_off() {
+    let cfg = json!({
+        "tai_khoan": "AI",
+        "tai_khoan_2": "Nguoi",
+        "bao_tin_moi": false,
+        "chu_ky_giay": 30
+    });
+    let (_rig, sv, n) = parked_with(cfg, vec![tin("m1", 6, "id-khac", &[])]);
+    assert!(!resumed_after_two_cycles(&sv, &n), "{:?}", n.lines());
+    assert!(n.of("notify").is_empty(), "{:?}", n.lines());
+}
