@@ -135,6 +135,9 @@ struct JobDo {
     chuoi: String,
     /// Messages after this time count, in milliseconds since 1970.
     moc: i64,
+    /// Id of the order on Lists, handed back so the next block knows which order it is.
+    #[serde(default)]
+    don: String,
     /// Order title used in notification text.
     #[serde(default)]
     don_ma: String,
@@ -655,6 +658,7 @@ impl Nghe {
             kenh: h.channel_id,
             chuoi: h.conv_id,
             moc,
+            don: don.clone(),
             don_ma: d.title,
             da_bao: BTreeSet::new(),
         })
@@ -785,7 +789,7 @@ impl Nghe {
             return Ok((None, da_bao_moi));
         }
         let tin: Vec<Value> = tin_all.iter().map(tin_json).collect();
-        Ok((Some(json!({ "tin": tin, "moc": moc_chu })), da_bao_moi))
+        Ok((Some(json!({ "tin": tin, "moc": moc_chu, "id": job.don, "nguon": job.nguon })), da_bao_moi))
     }
 
     /// Resumes the jobs parked for an account whose refresh token has changed: it signed in
