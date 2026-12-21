@@ -149,6 +149,20 @@ pub fn can_thu_lai(js: &str, so_yeu_cau: usize) -> (Vec<usize>, u64) {
     (lai, cho.min(30))
 }
 
+/// Maps the plugin's named reaction keys to the Unicode emoji required by Graph v1.0
+/// `setReaction` / `unsetReaction`. Unmapped values (already Unicode) pass through unchanged.
+pub fn reaction_unicode(loai: &str) -> &str {
+    match loai {
+        "like" => "👍",
+        "heart" => "❤️",
+        "laugh" => "😆",
+        "surprised" => "😮",
+        "sad" => "😢",
+        "angry" => "😠",
+        khac => khac,
+    }
+}
+
 impl GraphClient {
     /// Members of the source's channel. Needs `ChannelMember.Read.All`, which an admin grants.
     pub async fn thanh_vien_kenh(&self, n: &Nguon) -> Result<Vec<ThanhVien>, LoiTeams> {
@@ -280,11 +294,12 @@ impl GraphClient {
         noi_dung: &[u8],
     ) -> Result<TepChuyen, LoiTeams> {
         let ten = ten_tep_sharepoint(ten);
+        let nhom_id = self.nhom_cua_kenh(n, kenh_id).await?;
         let goc = doc(&self
             .get_json(
                 YeuCau::get(&format!(
                     "/teams/{}/channels/{}/filesFolder",
-                    n.nhom_id,
+                    nhom_id,
                     urlencoding::encode(kenh_id)
                 ))
                 .scope(SCOPE_TEP_KENH),
@@ -441,7 +456,7 @@ impl GraphClient {
             "{tin}/{}",
             if bat { "setReaction" } else { "unsetReaction" }
         );
-        let body = json!({ "reactionType": loai }).to_string();
+        let body = json!({ "reactionType": reaction_unicode(loai) }).to_string();
         self.gui(YeuCau::post(&url, &body).scope(SCOPE_CHAT_GUI))
             .await
             .map(|_| ())
@@ -580,5 +595,16 @@ mod tests {
             can_thu_lai(r#"{"responses":[{"id":"1","status":200}]}"#, 1),
             (vec![], 0)
         );
+    }
+
+    #[test]
+    fn reaction_names_map_to_unicode_emoji() {
+        assert_eq!(reaction_unicode("like"), "👍");
+        assert_eq!(reaction_unicode("heart"), "❤️");
+        assert_eq!(reaction_unicode("laugh"), "😆");
+        assert_eq!(reaction_unicode("surprised"), "😮");
+        assert_eq!(reaction_unicode("sad"), "😢");
+        assert_eq!(reaction_unicode("angry"), "😠");
+        assert_eq!(reaction_unicode("😀"), "😀");
     }
 }

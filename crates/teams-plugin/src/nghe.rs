@@ -55,6 +55,37 @@ fn gui(dong: &Value) {
     let _ = writeln!(ra, "{dong}").and_then(|()| ra.flush());
 }
 
+/// Builds a concise Vietnamese bell message for a reply in an order's thread.
+fn tom_tat_thong_bao(don_ma: &str, nguoi: &str, noi_dung: &str, co_tag: bool) -> String {
+    let nguoi = if nguoi.trim().is_empty() {
+        "Ai đó"
+    } else {
+        nguoi.trim()
+    };
+    let noi_dung: String = noi_dung
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect();
+    let hanh_dong = if co_tag {
+        format!("{nguoi} đã tag trong tin nhắn mới")
+    } else {
+        format!("tin nhắn mới từ {nguoi}")
+    };
+    let tien_to = if don_ma.trim().is_empty() {
+        hanh_dong
+    } else {
+        format!("Đơn {don_ma}: {hanh_dong}")
+    };
+    if noi_dung.is_empty() {
+        tien_to
+    } else {
+        format!("{tien_to}: {noi_dung}")
+    }
+}
+
 /// An input block as its config says.
 struct KhoiNguon {
     id: String,
@@ -85,6 +116,15 @@ struct TrangThai {
     cho_ack: BTreeMap<String, Value>,
 }
 
+/// A wait-for-reply block as its config says.
+struct KhoiCho {
+    /// Account labels to watch (up to 2, deduplicated); an empty string means workflow default.
+    tai_khoan: Vec<String>,
+    chu_ky: u64,
+    /// Emit a `notify` line when any new message arrives even without a tag.
+    bao_tin_moi: bool,
+}
+
 /// A job parked at a wait-for-reply block: `listen/cho.json`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct JobDo {
@@ -95,6 +135,12 @@ struct JobDo {
     chuoi: String,
     /// Messages after this time count, in milliseconds since 1970.
     moc: i64,
+    /// Order title used in notification text.
+    #[serde(default)]
+    don_ma: String,
+    /// Message ids already reported via `notify`, to avoid repeats while parked.
+    #[serde(default)]
+    da_bao: BTreeSet<String>,
 }
 
 struct Nghe {
@@ -102,8 +148,8 @@ struct Nghe {
     /// Shared so a request can run while a client borrowed from `self` is in use.
     rt: std::sync::Arc<tokio::runtime::Runtime>,
     nguon: Vec<KhoiNguon>,
-    /// Wait block id to (account label, cycle in seconds).
-    cho: HashMap<String, (String, u64)>,
+    /// Wait block id to its config.
+    cho: HashMap<String, KhoiCho>,
     do_: Vec<JobDo>,
     /// `auth:<account id>` keys of parked jobs, with the refresh token seen when they parked.
     dang_nhap: BTreeMap<String, Option<String>>,
@@ -300,9 +346,27 @@ impl Nghe {
                 .trim()
                 .to_string();
             if kind == KHOI_CHO {
+                let mut tai_khoan = Vec::new();
+                for key in ["tai_khoan", "tai_khoan_2"] {
+                    let v = c[key].as_str().unwrap_or_default().trim();
+                    if !v.is_empty() && !tai_khoan.iter().any(|x: &String| x == v) {
+                        tai_khoan.push(v.to_string());
+                    }
+                }
+                if tai_khoan.is_empty() {
+                    tai_khoan.push(String::new());
+                }
+                let bao_tin_moi = c["bao_tin_moi"].as_bool().unwrap_or(false);
                 let chu_ky = so(c, "chu_ky_giay", CHU_KY_CHO);
                 eprintln!("khối `{id}`: đọc chuỗi mỗi {chu_ky} giây");
-                cho.insert(id.to_string(), (nhan, chu_ky));
+                cho.insert(
+                    id.to_string(),
+                    KhoiCho {
+                        tai_khoan,
+                        chu_ky,
+                        bao_tin_moi,
+                    },
+                );
                 continue;
             }
             if kind != KHOI_NGUON || c["tu_nhan"] == false {
@@ -577,7 +641,7 @@ impl Nghe {
             Value::Number(x) => x.as_i64().unwrap_or_else(bay_gio_ms),
             _ => bay_gio_ms(),
         };
-        let nhan = self.cho[khoi].0.clone();
+        let nhan = self.cho[khoi].tai_khoan[0].clone();
         let rt = std::sync::Arc::clone(&self.rt);
         let gc = self.khach(&nhan)?;
         let d = rt.block_on(gc.tai_mot_don(&n, &don))?.1;
@@ -591,24 +655,38 @@ impl Nghe {
             kenh: h.channel_id,
             chuoi: h.conv_id,
             moc,
+            don_ma: d.title,
+            da_bao: BTreeSet::new(),
         })
     }
 
     /// Reads the thread of every parked job, one after the other (spec CP4, plan 7b).
     fn hoi_chuoi(&mut self) {
-        let chu_ky = self.cho.values().map(|c| c.1).min().unwrap_or(CHU_KY_CHO.1);
+        let chu_ky = self
+            .cho
+            .values()
+            .map(|c| c.chu_ky)
+            .min()
+            .unwrap_or(CHU_KY_CHO.1);
         self.toi_cho = Instant::now() + giay(chu_ky);
         for job in self.do_.clone() {
             if Instant::now() < self.nghi_toi {
                 return;
             }
             match self.mot_chuoi(&job) {
-                Ok(Some(ra)) => {
+                Ok((Some(ra), _)) => {
                     self.do_.retain(|j| j.khoa != job.khoa);
                     self.ghi_tep("cho.json", &self.do_);
                     gui(&json!({ "resume": { "key": job.khoa, "outputs": { "out": ra } } }));
                 }
-                Ok(None) => {}
+                Ok((None, da_bao_moi)) => {
+                    if !da_bao_moi.is_empty()
+                        && let Some(cu) = self.do_.iter_mut().find(|j| j.khoa == job.khoa)
+                    {
+                        cu.da_bao.extend(da_bao_moi);
+                        self.ghi_tep("cho.json", &self.do_);
+                    }
+                }
                 Err(loi) => {
                     eprintln!("chuỗi của job `{}`: {}", job.khoa, loi.msg());
                     self.sau_loi(&loi);
@@ -619,16 +697,26 @@ impl Nghe {
         }
     }
 
-    /// The messages after the job's mark, if one of them tags the block's account and was not
-    /// sent by it (spec CP1 to CP3).
-    fn mot_chuoi(&mut self, job: &JobDo) -> Result<Option<Value>, LoiTeams> {
-        let Some((nhan, _)) = self.cho.get(&job.khoi).cloned() else {
-            return Ok(None);
+    /// The messages after the job's mark, if one of them tags any of the block's watched accounts
+    /// and was not sent by them (spec CP1 to CP3). Also emits `notify` lines for tagged messages
+    /// and (when `bao_tin_moi` is enabled) untagged new messages not yet reported.
+    fn mot_chuoi(&mut self, job: &JobDo) -> Result<(Option<Value>, BTreeSet<String>), LoiTeams> {
+        let Some(kc) = self.cho.get(&job.khoi) else {
+            return Ok((None, BTreeSet::new()));
         };
+        let ds_nhan = kc.tai_khoan.clone();
+        let bao_tin_moi = kc.bao_tin_moi;
+        let doc_nhan = ds_nhan[0].clone();
+        let mut toi_ids = BTreeSet::new();
+        for nhan in &ds_nhan {
+            if let Ok(tk) = self.tai_khoan(nhan) {
+                toi_ids.insert(tk.id);
+            }
+        }
         let n = SoNguon::doc(&self.thu_muc)?.tim(&job.nguon)?.clone();
         let rt = std::sync::Arc::clone(&self.rt);
-        let gc = self.khach(&nhan)?;
-        let toi = gc.tai_khoan().id.clone();
+        let gc = self.khach(&doc_nhan)?;
+        toi_ids.insert(gc.tai_khoan().id.clone());
         let nhom = rt.block_on(gc.nhom_cua_kenh(&n, &job.kenh))?;
         let url = format!(
             "/teams/{}/channels/{}/messages/{}/replies?$top=50",
@@ -639,6 +727,7 @@ impl Nghe {
         let trang = rt.block_on(gc.get_trang(YeuCau::get(&url).scope(SCOPE_CHAT_DOC), 20))?;
         let (mut sau, mut moc, mut goi) = (BTreeSet::new(), job.moc, false);
         let mut moc_chu = String::new();
+        let mut can_bao: Vec<(String, bool)> = Vec::new();
         for t in &trang {
             let v: Value = serde_json::from_str(t).unwrap_or_default();
             for m in v["value"].as_array().into_iter().flatten() {
@@ -646,28 +735,57 @@ impl Nghe {
                 let Some(ms) = moc_ms(luc).filter(|ms| *ms > job.moc) else {
                     continue;
                 };
-                sau.insert(m["id"].as_str().unwrap_or_default().to_string());
+                let id = m["id"].as_str().unwrap_or_default().to_string();
+                sau.insert(id.clone());
                 if ms > moc {
                     (moc, moc_chu) = (ms, luc.to_string());
                 }
+                let tu = m["from"]["user"]["id"].as_str().unwrap_or_default();
+                if toi_ids.contains(tu) {
+                    continue;
+                }
                 let tag = m["mentions"].as_array().into_iter().flatten();
-                let tag_toi = tag
-                    .clone()
-                    .any(|g| g["mentioned"]["user"]["id"] == toi.as_str());
-                goi |= tag_toi && m["from"]["user"]["id"] != toi.as_str();
+                let tag_trung = tag.clone().any(|g| {
+                    g["mentioned"]["user"]["id"]
+                        .as_str()
+                        .is_some_and(|u| toi_ids.contains(u))
+                });
+                if tag_trung {
+                    goi = true;
+                    can_bao.push((id, true));
+                } else if bao_tin_moi {
+                    can_bao.push((id, false));
+                }
             }
         }
-        if !goi {
-            return Ok(None);
-        }
-        let mut tin: Vec<_> = trang
+        let mut tin_all: Vec<_> = trang
             .iter()
             .flat_map(|t| doc_tin(t))
             .filter(|t| sau.contains(&t.id))
             .collect();
-        tin.sort_by_key(|t| t.luc);
-        let tin: Vec<Value> = tin.iter().map(tin_json).collect();
-        Ok(Some(json!({ "tin": tin, "moc": moc_chu })))
+        tin_all.sort_by_key(|t| t.luc);
+        let mut da_bao_moi = BTreeSet::new();
+        for (id, co_tag) in can_bao {
+            if job.da_bao.contains(&id) || !da_bao_moi.insert(id.clone()) {
+                continue;
+            }
+            let message = match tin_all.iter().find(|t| t.id == id) {
+                Some(t) => tom_tat_thong_bao(&job.don_ma, &t.nguoi, &t.chu, co_tag),
+                None => tom_tat_thong_bao(&job.don_ma, "", "", co_tag),
+            };
+            gui(&json!({
+                "notify": {
+                    "block": job.khoi,
+                    "key": job.khoa,
+                    "message": message,
+                }
+            }));
+        }
+        if !goi {
+            return Ok((None, da_bao_moi));
+        }
+        let tin: Vec<Value> = tin_all.iter().map(tin_json).collect();
+        Ok((Some(json!({ "tin": tin, "moc": moc_chu })), da_bao_moi))
     }
 
     /// Resumes the jobs parked for an account whose refresh token has changed: it signed in
