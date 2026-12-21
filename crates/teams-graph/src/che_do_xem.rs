@@ -661,6 +661,9 @@ pub fn dung_bang(
                 None => nhom_con.push((k, vec![r])),
             }
         }
+        // A raw value can differ (a date with another time) while SharePoint shows the same text:
+        // groups with the same shown text are one group, their sizes added.
+        let mut theo_chu: Vec<(String, usize, Vec<&Value>)> = Vec::new();
         for (k, v) in nhom_con {
             // SharePoint sends the size and the shown text of a group on its first row (T0).
             let dem = v[0][format!("{c}.COUNT.group")]
@@ -678,6 +681,15 @@ pub fn dung_bang(
             } else {
                 k
             };
+            match theo_chu.iter_mut().find(|(g, _, _)| *g == k) {
+                Some((_, d, rows)) => {
+                    *d += dem;
+                    rows.extend(v);
+                }
+                None => theo_chu.push((k, dem, v)),
+            }
+        }
+        for (k, dem, v) in theo_chu {
             out.push(Dong::Nhom {
                 label: k,
                 count: dem,
@@ -750,5 +762,22 @@ mod tests {
                 level: 1
             }
         );
+    }
+
+    /// Two raw values (a date with a different time) that SharePoint shows as the same day are one group.
+    #[test]
+    fn groups_with_the_same_shown_text_are_one_group() {
+        let cots = [cot("HAN", "Hạn")];
+        let rows = [
+            json!({"ID": "1", "HAN": "09/10/2026 7:00", "HAN.COUNT.group": "2", "HAN.groupdisp": "09/10/2026"}),
+            json!({"ID": "2", "HAN": "09/10/2026 9:30", "HAN.COUNT.group": "2", "HAN.groupdisp": "09/10/2026"}),
+        ];
+        let (_, bang) = dung_bang(&["HAN".into()], &["HAN".into()], &cots, &rows);
+        let heads: Vec<_> = bang
+            .iter()
+            .filter(|d| matches!(d, Dong::Nhom { .. }))
+            .collect();
+        assert_eq!(heads.len(), 1);
+        assert_eq!(bang.len(), 3);
     }
 }
