@@ -565,7 +565,7 @@ fn dem_nhom(r: &Value, c: &str, i: usize) -> Option<usize> {
 }
 
 /// Lays the rows of a page out with group headers. SharePoint puts the group size on every row,
-/// so a header starts where the group's `.groupdisp` comes or where the cell text differs from the
+/// so a header starts where the group text differs from the
 /// row before, at that level or a higher one. `truoc` are the labels the page before ended in: a
 /// first row that only repeats them is the same group going on, not a new one.
 pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, Vec<String>) {
@@ -588,9 +588,9 @@ pub fn xep_muc(rows: &[Value], nhom: &[String], truoc: &[String]) -> (Vec<Muc>, 
             } else {
                 hien.to_string()
             };
-            let tiep = chi_so == 0 && !moi && label == cur[i];
-            let co_header = !hien.is_empty() || label != cur[i];
-            if moi || cur[i].is_empty() || (co_header && !tiep) {
+            // The same text again is the same group, even when SharePoint sends `.groupdisp` on it.
+            let co_header = label != cur[i];
+            if moi || cur[i].is_empty() || co_header {
                 moi = true;
                 cur[i] = label.clone();
                 let dem = dem_nhom(r, c, i);
@@ -990,6 +990,26 @@ mod tests {
             }
         );
         assert_eq!(m.len(), 5);
+    }
+
+    /// SharePoint cuts a group into fragments and sends `.groupdisp` on each: same text, one header.
+    #[test]
+    fn fragments_of_a_group_with_the_same_text_are_one_header() {
+        let rows = [
+            r("1", "A", Some(("A", "9"))),
+            r("2", "A", Some(("A", "9"))),
+            r("3", "A", Some(("A", "9"))),
+        ];
+        let (m, _) = xep_muc(&rows, &["TT".into()], &[]);
+        assert_eq!(m.len(), 4);
+        assert_eq!(
+            m[0],
+            Muc::Nhom {
+                label: "A".into(),
+                count: 9,
+                level: 1
+            }
+        );
     }
 
     #[test]
