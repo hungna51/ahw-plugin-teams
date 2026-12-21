@@ -238,13 +238,16 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
             "gui-tin" => crate::ghi::gui_tin(&gc, nguon, &don, ts).await,
             _ => {
                 let d = gc.tai_mot_don(nguon, &don).await?.1;
-                let tin: Vec<Value> = gc
-                    .tai_chuoi(nguon, &d)
-                    .await?
-                    .iter()
-                    .map(tin_json)
-                    .collect();
-                Ok(json!({ "tin": tin }))
+                match gc.tai_chuoi(nguon, &d).await {
+                    Ok(ds) => Ok(json!({ "tin": ds.iter().map(tin_json).collect::<Vec<Value>>() })),
+                    // The thread is named on the order but Graph cannot return it: the message or
+                    // channel is gone, or the account is not in that channel. Say so, do not fail the job.
+                    Err(e) if e.msg().starts_with("Graph 404") => Ok(json!({
+                        "tin": [],
+                        "canh_bao": "Không đọc được chuỗi tin nhắn của đơn (Graph 404: tin hoặc kênh không còn, hoặc tài khoản đang dùng không thuộc kênh). Coi như chưa có tin; không phải lỗi của đơn."
+                    })),
+                    Err(e) => Err(e),
+                }
             }
         }
     })
@@ -253,7 +256,16 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         teams_graph::models::LoiTeams::CanDangNhapLai(_) if che == Che::Khoi => {
             format!("{DO}auth:{}\n{}", gc.tai_khoan().id, e.msg())
         }
-        e => e.msg(),
+        e => {
+            let m = e.msg();
+            // `don` is the id of the item on Lists, not the order code; a code gives itemNotFound.
+            if m.contains("itemNotFound") && ten != "liet-ke-don" {
+                return format!(
+                    "Không có đơn có id `{don}` trên Lists. `don` là id của mục (cột `id` của liet-ke-don), không phải mã đơn; tìm id bằng liet-ke-don rồi gọi lại. ({m})"
+                );
+            }
+            m
+        }
     })
 }
 
