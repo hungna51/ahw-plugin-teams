@@ -396,6 +396,29 @@ fn chuan_chu_de(s: &str) -> String {
     t.trim().to_owned()
 }
 
+fn ma_chu_de(subject: &str, body_text: &str) -> String {
+    let s = chuan_chu_de(subject);
+    if !s.is_empty() {
+        return s;
+    }
+    // Extract an order number (5+ consecutive digits) from the opening message body.
+    let mut run = String::new();
+    for ch in body_text.chars() {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+        } else {
+            if run.len() >= 5 {
+                return run;
+            }
+            run.clear();
+        }
+    }
+    if run.len() >= 5 {
+        return run;
+    }
+    String::new()
+}
+
 fn co_dau_chuyen_tiep(text: &str, kenh_nguon: &str) -> bool {
     text.contains(FWD_MARK) || text.starts_with(&format!("[{}]", kenh_nguon.trim()))
 }
@@ -452,7 +475,8 @@ fn chay_tin_moi(
                     let Some(id) = m["id"].as_str() else {
                         continue;
                     };
-                    let subj = chuan_chu_de(m["subject"].as_str().unwrap_or(""));
+                    let btxt = bo_the_html(m["body"]["content"].as_str().unwrap_or(""));
+                    let subj = ma_chu_de(m["subject"].as_str().unwrap_or(""), &btxt);
                     if !subj.is_empty() {
                         sub_map.entry(subj).or_insert_with(|| id.to_owned());
                     }
@@ -514,9 +538,9 @@ fn chay_tin_moi(
         let Some(tid) = th["id"].as_str() else {
             continue;
         };
-        let subject = th["subject"].as_str().unwrap_or("").trim().to_owned();
         let body_html = th["body"]["content"].as_str().unwrap_or("");
         let text = bo_the_html(body_html);
+        let subject = ma_chu_de(th["subject"].as_str().unwrap_or(""), &text);
         if !text.is_empty() && !co_dau_chuyen_tiep(&text, kenh_nguon) {
             let sender = th["from"]["user"]["displayName"]
                 .as_str()
