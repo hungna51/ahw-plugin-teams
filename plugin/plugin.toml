@@ -244,3 +244,31 @@ place = "settings"
 name = "kho"
 title = "Kho hoàn thành"
 command = ["teams-plugin.exe", "tab", "kho"]
+
+[[file_menu]]
+name = "gui-check"
+title = "Gửi check"
+icon = "check"
+on = "dir"
+command = ["teams-plugin.exe", "file-menu", "gui-check"]
+
+[[file_menu]]
+name = "gui-hoan-thanh"
+title = "Gửi hoàn thành"
+icon = "done"
+on = "dir"
+command = ["teams-plugin.exe", "file-menu", "gui-hoan-thanh"]
+
+[[file_menu]]
+name = "lam-cap"
+title = "Làm CAP"
+icon = "cap"
+on = "dir"
+command = ["teams-plugin.exe", "file-menu", "lam-cap"]
+
+[[file_menu]]
+name = "xuat-csv"
+title = "Xuất CSV..."
+icon = "csv"
+on = "dir"
+command = ["teams-plugin.exe", "file-menu", "xuat-csv"]
