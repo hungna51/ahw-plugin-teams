@@ -15,6 +15,7 @@ use teams_graph::chat::html_tra_loi;
 use teams_graph::che_do_xem::o_chu as o_chu_sp;
 use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, SCOPE_CHAT_GUI, YeuCau};
 use teams_graph::nguon::SoNguon;
+use teams_graph::song_song::chay_song_song;
 use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
 use teams_graph::truy_van::{BoBa, CtxXml, viewxml};
 
@@ -313,14 +314,17 @@ fn chay_mot(
 
 const FWD_MARK: &str = "[Chuyển tiếp từ ";
 
+type TeamChs = (String, String, Vec<(String, String)>);
+
 /// Finds `(team_id, channel_id, display_label)` by channel display name first,
 /// then by team display name (picking its `General` or first channel).
-async fn tim_kenh(gc: &GraphClient, ten: &str) -> Result<(String, String, String), String> {
+fn tim_trong_danh_sach(
+    teams_with_chs: &[TeamChs],
+    ten: &str,
+) -> Result<(String, String, String), String> {
     let want = ten.trim().to_lowercase();
-    let teams = gc.nhom_cua_toi().await.map_err(|e| e.msg())?;
     let mut team_match = None;
-    for (tid, tname) in &teams {
-        let chs = gc.kenh_cua_nhom(tid).await.unwrap_or_default();
+    for (tid, tname, chs) in teams_with_chs {
         if let Some((cid, cname)) = chs.iter().find(|(_, cn)| cn.trim().to_lowercase() == want) {
             return Ok((tid.clone(), cid.clone(), format!("{tname} / {cname}")));
         }
@@ -336,6 +340,21 @@ async fn tim_kenh(gc: &GraphClient, ten: &str) -> Result<(String, String, String
         }
     }
     team_match.ok_or_else(|| format!("Không tìm thấy team/kênh `{ten}` trong Teams"))
+}
+
+/// Fetches channels for all joined teams in parallel to stay well under 30s.
+async fn nap_tat_ca_kenh(gc: &GraphClient) -> Result<Vec<TeamChs>, String> {
+    let teams = gc.nhom_cua_toi().await.map_err(|e| e.msg())?;
+    let futs: Vec<_> = teams
+        .iter()
+        .map(|(tid, _)| async move { gc.kenh_cua_nhom(tid).await.unwrap_or_default() })
+        .collect();
+    let all_chs = chay_song_song(futs, 8).await;
+    Ok(teams
+        .into_iter()
+        .zip(all_chs)
+        .map(|((tid, tname), chs)| (tid, tname, chs))
+        .collect())
 }
 
 fn bo_the_html(s: &str) -> String {
@@ -371,9 +390,27 @@ fn chay_tin_moi(
     let (gc, rt) = mo_client(tk)?;
     let hom_nay = bay_gio_may().date();
 
-    let (src_tid, src_cid, src_label) = rt.block_on(tim_kenh(&gc, kenh_nguon))?;
+    let all_chs = rt.block_on(nap_tat_ca_kenh(&gc))?;
+    let (src_tid, src_cid, src_label) = tim_trong_danh_sach(&all_chs, kenh_nguon)?;
+    // Pre-resolve every destination channel once before the message loop.
+    let mut dst_map: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for hd in &qt.lam {
+        let dst_name = match hd {
+            HanhDong::ChuyenTiepTin { kenh_dich } | HanhDong::GuiTin { kenh_dich, .. } => {
+                Some(kenh_dich.as_str())
+            }
+            _ => None,
+        };
+        if let Some(dn) = dst_name
+            && !dst_map.contains_key(dn)
+        {
+            let (dt, dc, _) = tim_trong_danh_sach(&all_chs, dn)?;
+            dst_map.insert(dn.to_owned(), (dt, dc));
+        }
+    }
+
     let url = format!(
-        "/teams/{}/channels/{}/messages?$top=15",
+        "/teams/{}/channels/{}/messages?$top=10",
         urlencoding::encode(&src_tid),
         urlencoding::encode(&src_cid)
     );
@@ -383,8 +420,40 @@ fn chay_tin_moi(
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let threads = v["value"].as_array().cloned().unwrap_or_default();
 
+    // Fetch replies for all threads in parallel.
+    let rep_futs: Vec<_> = threads
+        .iter()
+        .map(|th| {
+            let tid = th["id"].as_str().unwrap_or("").to_owned();
+            let (st, sc) = (src_tid.clone(), src_cid.clone());
+            let gc_ref = &gc;
+            async move {
+                if tid.is_empty() || th["deletedDateTime"].is_string() {
+                    return Vec::new();
+                }
+                let rurl = format!(
+                    "/teams/{}/channels/{}/messages/{}/replies?$top=10",
+                    urlencoding::encode(&st),
+                    urlencoding::encode(&sc),
+                    urlencoding::encode(&tid)
+                );
+                let Ok(rraw) = gc_ref
+                    .get_json(YeuCau::get(&rurl).scope(SCOPE_CHAT_DOC))
+                    .await
+                else {
+                    return Vec::new();
+                };
+                serde_json::from_str::<Value>(&rraw)
+                    .ok()
+                    .and_then(|rv| rv["value"].as_array().cloned())
+                    .unwrap_or_default()
+            }
+        })
+        .collect();
+    let all_replies = rt.block_on(chay_song_song(rep_futs, 8));
+
     let mut items: Vec<(String, String, String, String)> = Vec::new();
-    for th in &threads {
+    for (th, reps) in threads.iter().zip(all_replies) {
         if th["deletedDateTime"].is_string() {
             continue;
         }
@@ -401,33 +470,21 @@ fn chay_tin_moi(
                 .to_owned();
             items.push((tid.to_owned(), sender, subject.clone(), text));
         }
-        // Also inspect recent replies inside the thread.
-        let rurl = format!(
-            "/teams/{}/channels/{}/messages/{}/replies?$top=20",
-            urlencoding::encode(&src_tid),
-            urlencoding::encode(&src_cid),
-            urlencoding::encode(tid)
-        );
-        if let Ok(rraw) = rt.block_on(gc.get_json(YeuCau::get(&rurl).scope(SCOPE_CHAT_DOC)))
-            && let Ok(rv) = serde_json::from_str::<Value>(&rraw)
-            && let Some(reps) = rv["value"].as_array()
-        {
-            for rep in reps {
-                if rep["deletedDateTime"].is_string() {
-                    continue;
-                }
-                let Some(rid) = rep["id"].as_str() else {
-                    continue;
-                };
-                let rhtml = rep["body"]["content"].as_str().unwrap_or("");
-                let rtext = bo_the_html(rhtml);
-                if !rtext.is_empty() && !rtext.contains(FWD_MARK) {
-                    let rsender = rep["from"]["user"]["displayName"]
-                        .as_str()
-                        .unwrap_or("Teams")
-                        .to_owned();
-                    items.push((rid.to_owned(), rsender, subject.clone(), rtext));
-                }
+        for rep in reps {
+            if rep["deletedDateTime"].is_string() {
+                continue;
+            }
+            let Some(rid) = rep["id"].as_str() else {
+                continue;
+            };
+            let rhtml = rep["body"]["content"].as_str().unwrap_or("");
+            let rtext = bo_the_html(rhtml);
+            if !rtext.is_empty() && !rtext.contains(FWD_MARK) {
+                let rsender = rep["from"]["user"]["displayName"]
+                    .as_str()
+                    .unwrap_or("Teams")
+                    .to_owned();
+                items.push((rid.to_owned(), rsender, subject.clone(), rtext));
             }
         }
     }
@@ -437,6 +494,7 @@ fn chay_tin_moi(
     let mut tb_app = Vec::new();
     let mut wf_goi = Vec::new();
     let mut so_tin = 0usize;
+    let first_run = da_xu_ly.is_empty();
 
     for (msg_id, sender, subject, text) in items {
         let key = format!("tin:{msg_id}");
@@ -446,13 +504,18 @@ fn chay_tin_moi(
         if !khop_tin(&qt.dieu_kien, &text, hom_nay) {
             continue;
         }
+        // Cap per-run forwards so a brand-new rule doesn't time out flooding old messages.
+        if !dry_run && first_run && so_tin >= 5 {
+            ids_moi.push(key);
+            continue;
+        }
         let mut actions_desc = Vec::new();
         for hd in &qt.lam {
             match hd {
                 HanhDong::ChuyenTiepTin { kenh_dich } => {
                     actions_desc.push(format!("chuyển tiếp tới {kenh_dich}"));
                     if !dry_run {
-                        let (dst_tid, dst_cid, _) = rt.block_on(tim_kenh(&gc, kenh_dich))?;
+                        let (dst_tid, dst_cid) = &dst_map[kenh_dich];
                         let head = if subject.is_empty() {
                             format!("{FWD_MARK}{src_label}] {sender}:")
                         } else {
@@ -470,8 +533,8 @@ fn chay_tin_moi(
                         });
                         let purl = format!(
                             "/teams/{}/channels/{}/messages",
-                            urlencoding::encode(&dst_tid),
-                            urlencoding::encode(&dst_cid)
+                            urlencoding::encode(dst_tid),
+                            urlencoding::encode(dst_cid)
                         );
                         rt.block_on(
                             gc.gui(YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI)),
@@ -487,7 +550,7 @@ fn chay_tin_moi(
                     let msg = dien_bien(noi_dung, &msg_id, &nguon.ten, &qt.ten);
                     actions_desc.push(format!("gửi tin tới {kenh_dich}"));
                     if !dry_run {
-                        let (dst_tid, dst_cid, _) = rt.block_on(tim_kenh(&gc, kenh_dich))?;
+                        let (dst_tid, dst_cid) = &dst_map[kenh_dich];
                         let payload = json!({
                             "body": {
                                 "contentType": "html",
@@ -496,8 +559,8 @@ fn chay_tin_moi(
                         });
                         let purl = format!(
                             "/teams/{}/channels/{}/messages",
-                            urlencoding::encode(&dst_tid),
-                            urlencoding::encode(&dst_cid)
+                            urlencoding::encode(dst_tid),
+                            urlencoding::encode(dst_cid)
                         );
                         rt.block_on(
                             gc.gui(YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI)),
