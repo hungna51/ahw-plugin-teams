@@ -419,6 +419,27 @@ fn ma_chu_de(subject: &str, body_text: &str) -> String {
     String::new()
 }
 
+fn ma_chu_de_tu_tin(m: &Value) -> String {
+    let body_txt = bo_the_html(m["body"]["content"].as_str().unwrap_or(""));
+    let s = ma_chu_de(m["subject"].as_str().unwrap_or(""), &body_txt);
+    if !s.is_empty() {
+        return s;
+    }
+    if let Some(atts) = m["attachments"].as_array() {
+        for att in atts {
+            for k in ["name", "content", "contentUrl"] {
+                if let Some(txt) = att[k].as_str() {
+                    let found = ma_chu_de("", txt);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 fn co_dau_chuyen_tiep(text: &str, kenh_nguon: &str) -> bool {
     text.contains(FWD_MARK) || text.starts_with(&format!("[{}]", kenh_nguon.trim()))
 }
@@ -475,8 +496,7 @@ fn chay_tin_moi(
                     let Some(id) = m["id"].as_str() else {
                         continue;
                     };
-                    let btxt = bo_the_html(m["body"]["content"].as_str().unwrap_or(""));
-                    let subj = ma_chu_de(m["subject"].as_str().unwrap_or(""), &btxt);
+                    let subj = ma_chu_de_tu_tin(m);
                     if !subj.is_empty() {
                         sub_map.entry(subj).or_insert_with(|| id.to_owned());
                     }
@@ -540,7 +560,7 @@ fn chay_tin_moi(
         };
         let body_html = th["body"]["content"].as_str().unwrap_or("");
         let text = bo_the_html(body_html);
-        let subject = ma_chu_de(th["subject"].as_str().unwrap_or(""), &text);
+        let subject = ma_chu_de_tu_tin(th);
         if !text.is_empty() && !co_dau_chuyen_tiep(&text, kenh_nguon) {
             let sender = th["from"]["user"]["displayName"]
                 .as_str()
