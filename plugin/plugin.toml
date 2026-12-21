@@ -190,14 +190,15 @@ source = true
 outputs = [{ name = "don", type = "json" }]
 config = { nguon = "", tai_khoan = "", tu_nhan = true, trang_thai = "", nguoi_lam = "", nguoi_check = "", do_kho = "", chu_ky_giay = 30 }
 
-# Khối chờ phản hồi: job đỗ tới khi chuỗi của đơn có tin mới tag tài khoản của khối.
+# Khối chờ phản hồi: job đỗ tới khi chuỗi của đơn có tin mới tag một trong các tài khoản của khối.
+# Bật `bao_tin_moi` để báo chuông khi có bất kỳ tin mới nào dù không tag.
 # Cổng `in` nhận đơn (`nguon`, `id`; tùy chọn `moc`); cổng `out` trả `tin` và `moc` mới.
 [[block]]
 kind = "teams_cho_phan_hoi"
 wait = true
 inputs = [{ name = "in", type = "json" }]
 outputs = [{ name = "out", type = "json" }]
-config = { tai_khoan = "", chu_ky_giay = 60 }
+config = { tai_khoan = "", tai_khoan_2 = "", bao_tin_moi = false, chu_ky_giay = 60 }
 
 [[tab]]
 name = "don"
