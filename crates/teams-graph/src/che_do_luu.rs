@@ -1,9 +1,8 @@
 //! Views the user saves from the Orders tab (G14 v2 item 8, 9): a name and the triple
-//! {nhom, sap_xep, loc}, kept on this machine per list in `che-do-xem.json`. `ALL` and
-//! `Tiến độ` are built in and never stored.
+//! {nhom, sap_xep, loc}, kept on this machine per list in `che-do-xem.json`. Only `ALL`
+//! is built in and never stored.
 
 use crate::bieu_mau::Cot;
-use crate::nguon::{Nguon, Vai};
 use crate::parse_graph::bo_dau;
 use crate::truy_van::{BoBa, TOI_DA_TEN_XEM};
 use serde::{Deserialize, Serialize};
@@ -12,7 +11,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const ALL: &str = "ALL";
-pub const TIEN_DO: &str = "Tiến độ";
 const TEP: &str = "che-do-xem.json";
 
 /// A saved view; the three parts keep the JSON shape of the contract.
@@ -73,6 +71,8 @@ pub fn ghi_nguyen_tu(thu_muc: &Path, tep: &str, noi_dung: &str) -> Result<(), St
 pub struct SoLuu {
     /// List id to its saved views.
     pub danh_sach: BTreeMap<String, Vec<DaLuu>>,
+    /// List id to the name of its default view; missing means `ALL`.
+    pub mac_dinh: BTreeMap<String, String>,
 }
 
 impl SoLuu {
@@ -94,6 +94,30 @@ impl SoLuu {
         self.danh_sach.get(list_id).map_or(&[], Vec::as_slice)
     }
 
+    /// The default view name for `list_id` (`ALL` when unset).
+    pub fn mac_dinh_cua(&self, list_id: &str) -> &str {
+        self.mac_dinh.get(list_id).map_or(ALL, String::as_str)
+    }
+
+    /// Sets the default view for `list_id`. Setting `ALL` removes the key.
+    pub fn set_mac_dinh(&mut self, list_id: &str, ten: &str) -> Result<(), String> {
+        let ten = ten.trim();
+        if ten == ALL {
+            self.mac_dinh.remove(list_id);
+            return Ok(());
+        }
+        if !self.cua(list_id).iter().any(|v| v.ten == ten) {
+            return Err(format!("Không có chế độ xem `{ten}` đã lưu"));
+        }
+        self.mac_dinh.insert(list_id.to_string(), ten.to_string());
+        Ok(())
+    }
+
+    /// Clears the default view for `list_id` (falls back to `ALL`).
+    pub fn bo_mac_dinh(&mut self, list_id: &str) {
+        self.mac_dinh.remove(list_id);
+    }
+
     fn cua_mut(&mut self, list_id: &str) -> &mut Vec<DaLuu> {
         self.danh_sach.entry(list_id.to_string()).or_default()
     }
@@ -108,7 +132,7 @@ impl SoLuu {
             return Err(format!("Tên dài quá {TOI_DA_TEN_XEM} ký tự"));
         }
         let k = |s: &str| bo_dau(s.trim()).to_lowercase();
-        let trung = [ALL, TIEN_DO].iter().any(|b| k(b) == k(ten))
+        let trung = k(ALL) == k(ten)
             || self
                 .cua(list_id)
                 .iter()
@@ -140,13 +164,46 @@ impl SoLuu {
         Ok(())
     }
 
+    /// Overwrites the triple of an existing saved view; keeps its name and default status.
+    pub fn ghi_de(
+        &mut self,
+        list_id: &str,
+        ten: &str,
+        ba: &Value,
+        cots: &[Cot],
+    ) -> Result<(), String> {
+        let ten = ten.trim();
+        if ten.eq_ignore_ascii_case(ALL) {
+            return Err(format!("Chế độ xem `{ALL}` có sẵn, không ghi đè được"));
+        }
+        let moi = DaLuu {
+            ten: ten.to_string(),
+            nhom: ba["nhom"].clone(),
+            sap_xep: ba["sap_xep"].clone(),
+            loc: ba["loc"].clone(),
+        };
+        moi.ba(cots)?;
+        let cu = self
+            .cua_mut(list_id)
+            .iter_mut()
+            .find(|v| v.ten == ten)
+            .ok_or_else(|| chi_doc_hay_khong_co(ten))?;
+        cu.nhom = moi.nhom;
+        cu.sap_xep = moi.sap_xep;
+        cu.loc = moi.loc;
+        Ok(())
+    }
+
     pub fn doi_ten(&mut self, list_id: &str, cu: &str, moi: &str) -> Result<(), String> {
         let moi = self.ten_hop_le(list_id, moi, Some(cu))?;
         self.cua_mut(list_id)
             .iter_mut()
             .find(|v| v.ten == cu)
             .ok_or_else(|| chi_doc_hay_khong_co(cu))?
-            .ten = moi;
+            .ten = moi.clone();
+        if self.mac_dinh.get(list_id).map(String::as_str) == Some(cu) {
+            self.mac_dinh.insert(list_id.to_string(), moi);
+        }
         Ok(())
     }
 
@@ -157,24 +214,19 @@ impl SoLuu {
         if ds.len() == truoc {
             return Err(chi_doc_hay_khong_co(ten));
         }
+        if self.mac_dinh.get(list_id).map(String::as_str) == Some(ten) {
+            self.mac_dinh.remove(list_id);
+        }
         Ok(())
     }
 }
 
 fn chi_doc_hay_khong_co(ten: &str) -> String {
-    if [ALL, TIEN_DO].contains(&ten) {
+    if ten == ALL {
         format!("Chế độ xem `{ten}` có sẵn, không đổi tên và không xóa được")
     } else {
         format!("Không có chế độ xem `{ten}` đã lưu")
     }
-}
-
-/// The built-in `Tiến độ`: group by the column that has the role of the deadline.
-pub fn tien_do(n: &Nguon) -> Result<BoBa, String> {
-    Ok(BoBa {
-        nhom: vec![n.cot(Vai::Han)?.to_string()],
-        ..BoBa::default()
-    })
 }
 
 #[cfg(test)]
@@ -213,11 +265,75 @@ mod tests {
             so.them("l1", "x", &json!({"nhom": [{"cot": "ZZ"}]}), &cots())
                 .is_err()
         );
+        // `Tiến độ` is no longer a reserved built-in name (spec 1.2).
+        so.them("l1", "Tiến độ", &ba, &cots()).unwrap();
+        so.xoa("l1", "Tiến độ").unwrap();
         so.doi_ten("l1", "Của tôi", "Việc của tôi").unwrap();
         assert_eq!(so.cua("l1")[0].ba(&cots()).unwrap().nhom, ["TT"]);
         assert!(so.doi_ten("l1", "ALL", "x").unwrap_err().contains("có sẵn"));
-        assert!(so.xoa("l1", "Tiến độ").is_err());
+        assert!(so.xoa("l1", "ALL").unwrap_err().contains("có sẵn"));
         so.xoa("l1", "Việc của tôi").unwrap();
         assert!(so.cua("l1").is_empty());
+    }
+
+    #[test]
+    fn default_view_and_overwrite_follow_rename_delete_and_old_files() {
+        let ba = json!({"nhom": [{"cot": "TT"}], "sap_xep": null, "loc": {"TT": ["A"]}});
+        let ba2 = json!({"nhom": [{"cot": "HAN"}], "sap_xep": null, "loc": {}});
+
+        // Old file without `mac_dinh` reads cleanly and defaults to ALL.
+        let old = r#"{"danh_sach":{"l1":[{"ten":"Cũ","nhom":[],"sap_xep":null,"loc":{}}]}}"#;
+        let mut so: SoLuu = serde_json::from_str(old).unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), ALL);
+
+        so.them("l1", "Việc gấp", &ba, &cots()).unwrap();
+        so.set_mac_dinh("l1", "Việc gấp").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), "Việc gấp");
+        // Setting default for unknown view fails and keeps current default.
+        assert!(so.set_mac_dinh("l1", "Không có").is_err());
+        assert_eq!(so.mac_dinh_cua("l1"), "Việc gấp");
+
+        // Overwrite replaces triple, keeps name and default flag.
+        so.ghi_de("l1", "Việc gấp", &ba2, &cots()).unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), "Việc gấp");
+        assert_eq!(
+            so.cua("l1")
+                .iter()
+                .find(|v| v.ten == "Việc gấp")
+                .unwrap()
+                .ba(&cots())
+                .unwrap()
+                .nhom,
+            ["HAN"]
+        );
+        assert!(so.ghi_de("l1", "ALL", &ba2, &cots()).is_err());
+        assert!(so.ghi_de("l1", "Không có", &ba2, &cots()).is_err());
+        assert!(
+            so.ghi_de("l1", "Việc gấp", &json!({"nhom": [{"cot": "ZZ"}]}), &cots())
+                .is_err()
+        );
+
+        // Renaming a non-default view leaves default alone; renaming default follows it.
+        so.doi_ten("l1", "Cũ", "Khác").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), "Việc gấp");
+        so.doi_ten("l1", "Việc gấp", "Gấp").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), "Gấp");
+
+        // Deleting a non-default view leaves default alone; deleting default resets to ALL.
+        so.xoa("l1", "Khác").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), "Gấp");
+        so.xoa("l1", "Gấp").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), ALL);
+
+        // Setting default to ALL or clearing default both remove the key.
+        so.them("l1", "Mới", &ba, &cots()).unwrap();
+        so.set_mac_dinh("l1", "Mới").unwrap();
+        so.set_mac_dinh("l1", "ALL").unwrap();
+        assert_eq!(so.mac_dinh_cua("l1"), ALL);
+        assert!(!so.mac_dinh.contains_key("l1"));
+        so.set_mac_dinh("l1", "Mới").unwrap();
+        so.bo_mac_dinh("l1");
+        assert_eq!(so.mac_dinh_cua("l1"), ALL);
+        assert!(!so.mac_dinh.contains_key("l1"));
     }
 }

@@ -427,44 +427,47 @@ fn i_td_09_bad_columns_and_values_are_refused_before_anything_is_asked() {
 }
 
 #[test]
-fn i_td_10_the_built_in_views_are_all_and_tien_do_and_tien_do_groups_by_the_deadline_role() {
-    let (sv, rig) = start(vec![render(vec![nhom_dong("A", "1", "1")])]);
-    let v = don(&rig, &sv, json!({"che_do_xem": "Tiến độ"}));
+fn i_td_10_only_all_is_built_in_and_marked_default_by_default() {
+    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
+    let v = don(&rig, &sv, json!({}));
     let ds = v["ds_che_do_xem"].as_array().unwrap();
     let ten: Vec<&str> = ds.iter().map(|x| x["ten"].as_str().unwrap()).collect();
-    assert_eq!(ten, ["ALL", "Tiến độ"]);
-    assert!(ds.iter().all(|x| x["co_san"] == true));
-    // The role of the deadline in the invented source is the column `HAN`.
-    assert!(
-        xml_cuoi(&sv).contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"HAN\"/></GroupBy>")
-    );
-    assert_eq!(v["nhom"], json!([{"cot": "HAN", "cap": 1}]));
+    assert_eq!(ten, ["ALL"]);
+    assert_eq!(ds[0]["co_san"], true);
+    assert_eq!(ds[0]["mac_dinh"], true);
     assert_eq!(ds[0]["ba"]["nhom"], json!([]));
-    assert_eq!(ds[1]["ba"]["nhom"], json!([{"cot": "HAN"}]));
-    assert_eq!(ds[1]["ba"]["sap_xep"], Value::Null);
+    assert_eq!(v["che_do_xem"], "ALL");
 }
 
 #[test]
-fn i_td_11_tien_do_follows_the_role_not_a_column_name() {
-    let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
-    let tep = rig.data().join("sources.json");
-    let mut so = rig.json(tep.clone());
-    so["nguon"][0]["vai"]["han"] = json!("SL");
-    std::fs::write(&tep, so.to_string()).unwrap();
-    don(&rig, &sv, json!({"che_do_xem": "Tiến độ"}));
-    assert!(
-        xml_cuoi(&sv).contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"SL\"/></GroupBy>")
-    );
-    // Without the role the view cannot be made, and the message says which role is missing.
-    so["nguon"][0]["vai"].as_object_mut().unwrap().remove("han");
-    std::fs::write(&tep, so.to_string()).unwrap();
-    let e = loi(
+fn i_td_11_old_tien_do_falls_back_to_default_view_with_note() {
+    let (sv, rig) = start(vec![render(vec![nhom_dong("A", "1", "1")])]);
+    let tv = json!({"nhom": [{"cot": "HAN"}]});
+    luu(
         &rig,
         &sv,
-        &["tab", "don"],
-        &json!({"truy_van": {"che_do_xem": "Tiến độ"}, "inputs": {"nguon": "N1"}}),
+        json!({"thao_tac": "luu", "ten": "Việc gấp", "truy_van": tv}),
+    )
+    .unwrap();
+    luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "mac_dinh", "ten": "Việc gấp"}),
+    )
+    .unwrap();
+    let v = don(&rig, &sv, json!({"che_do_xem": "Tiến độ"}));
+    assert_eq!(v["che_do_xem"], "Việc gấp");
+    assert!(
+        v["ghi_chu"][0]
+            .as_str()
+            .unwrap()
+            .contains("Không còn chế độ xem `Tiến độ`"),
+        "{}",
+        v["ghi_chu"]
     );
-    assert!(e.contains("hạn"), "{e}");
+    assert!(
+        xml_cuoi(&sv).contains("<GroupBy Collapse=\"FALSE\"><FieldRef Name=\"HAN\"/></GroupBy>")
+    );
 }
 
 #[test]
@@ -477,9 +480,10 @@ fn i_td_12_a_saved_view_keeps_the_triple_and_can_be_renamed_and_deleted() {
         json!({"thao_tac": "luu", "ten": "Việc gấp", "truy_van": tv}),
     )
     .unwrap();
-    assert_eq!(ds["ds_che_do_xem"][2]["ten"], "Việc gấp");
-    assert_eq!(ds["ds_che_do_xem"][2]["co_san"], false);
-    assert_eq!(ds["ds_che_do_xem"][2]["ba"]["loc"], json!({"TT": ["A"]}));
+    assert_eq!(ds["ds_che_do_xem"][1]["ten"], "Việc gấp");
+    assert_eq!(ds["ds_che_do_xem"][1]["co_san"], false);
+    assert_eq!(ds["ds_che_do_xem"][1]["mac_dinh"], false);
+    assert_eq!(ds["ds_che_do_xem"][1]["ba"]["loc"], json!({"TT": ["A"]}));
     // Choosing it applies the triple again; a key sent with the query wins over the saved one.
     let v = don(&rig, &sv, json!({"che_do_xem": "Việc gấp"}));
     let x = xml_cuoi(&sv);
@@ -507,9 +511,9 @@ fn i_td_12_a_saved_view_keeps_the_triple_and_can_be_renamed_and_deleted() {
         json!({"thao_tac": "doi_ten", "ten": "Việc gấp", "ten_moi": "Gấp"}),
     )
     .unwrap();
-    assert_eq!(ds["ds_che_do_xem"][2]["ten"], "Gấp");
+    assert_eq!(ds["ds_che_do_xem"][1]["ten"], "Gấp");
     let ds = luu(&rig, &sv, json!({"thao_tac": "xoa", "ten": "Gấp"})).unwrap();
-    assert_eq!(ds["ds_che_do_xem"].as_array().unwrap().len(), 2);
+    assert_eq!(ds["ds_che_do_xem"].as_array().unwrap().len(), 1);
     let v = don(&rig, &sv, json!({"che_do_xem": "Gấp"}));
     assert!(
         v["ghi_chu"][0]
@@ -536,7 +540,6 @@ fn i_td_13_names_are_checked_and_a_bad_save_changes_nothing() {
         ("", "tên"),
         ("mot", "trùng"),
         ("all", "trùng"),
-        ("Tiến độ", "trùng"),
         (dai.as_str(), "80"),
     ] {
         let e = luu(
@@ -566,6 +569,140 @@ fn i_td_13_names_are_checked_and_a_bad_save_changes_nothing() {
     assert_eq!(
         std::fs::read_to_string(rig.data().join("che-do-xem.json")).unwrap(),
         truoc
+    );
+    // `Tiến độ` is now a valid saved view name (spec 1.2).
+    luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "Tiến độ", "truy_van": tv}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn i_td_16_default_view_lifecycle_and_overwrite() {
+    let (sv, rig) = start(vec![render(vec![nhom_dong("A", "1", "1")])]);
+    let tv1 = json!({"nhom": [{"cot": "TT"}], "sap_xep": null, "loc": {}});
+    let tv2 = json!({"nhom": [{"cot": "HAN"}], "sap_xep": null, "loc": {"TT": ["A"]}});
+
+    let ds = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "luu", "ten": "Của tôi", "truy_van": tv1}),
+    )
+    .unwrap();
+    assert_eq!(
+        ds["ds_che_do_xem"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["mac_dinh"] == true)
+            .count(),
+        1
+    );
+
+    let ds = luu(&rig, &sv, json!({"thao_tac": "mac_dinh", "ten": "Của tôi"})).unwrap();
+    assert_eq!(ds["ds_che_do_xem"][0]["mac_dinh"], false);
+    assert_eq!(ds["ds_che_do_xem"][1]["mac_dinh"], true);
+
+    // Omitted `che_do_xem` opens the default view.
+    let v = don(&rig, &sv, json!({}));
+    assert_eq!(v["che_do_xem"], "Của tôi");
+    assert_eq!(v["nhom"], json!([{"cot": "TT", "cap": 1}]));
+
+    // Overwrite keeps name and default flag.
+    let ds = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "ghi_de", "ten": "Của tôi", "truy_van": tv2}),
+    )
+    .unwrap();
+    assert_eq!(ds["ds_che_do_xem"][1]["ten"], "Của tôi");
+    assert_eq!(ds["ds_che_do_xem"][1]["mac_dinh"], true);
+    assert_eq!(
+        ds["ds_che_do_xem"][1]["ba"]["nhom"],
+        json!([{"cot": "HAN"}])
+    );
+
+    // Renaming the default keeps it default.
+    let ds = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "doi_ten", "ten": "Của tôi", "ten_moi": "Đổi tên"}),
+    )
+    .unwrap();
+    assert_eq!(ds["ds_che_do_xem"][1]["ten"], "Đổi tên");
+    assert_eq!(ds["ds_che_do_xem"][1]["mac_dinh"], true);
+
+    // Clearing default resets to ALL.
+    let ds = luu(&rig, &sv, json!({"thao_tac": "bo_mac_dinh"})).unwrap();
+    assert_eq!(ds["ds_che_do_xem"][0]["mac_dinh"], true);
+    assert_eq!(ds["ds_che_do_xem"][1]["mac_dinh"], false);
+
+    // Setting default again, then deleting it resets to ALL.
+    luu(&rig, &sv, json!({"thao_tac": "mac_dinh", "ten": "Đổi tên"})).unwrap();
+    let ds = luu(&rig, &sv, json!({"thao_tac": "xoa", "ten": "Đổi tên"})).unwrap();
+    assert_eq!(ds["ds_che_do_xem"][0]["mac_dinh"], true);
+
+    // Missing default name edited outside the app falls back to ALL with a note.
+    let tep = rig.data().join("che-do-xem.json");
+    let mut so = rig.json(tep.clone());
+    let list_id = so["danh_sach"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    so["mac_dinh"] = json!({ list_id: "Bóng ma" });
+    std::fs::write(&tep, so.to_string()).unwrap();
+    let v = don(&rig, &sv, json!({}));
+    assert_eq!(v["che_do_xem"], "ALL");
+    assert!(
+        v["ghi_chu"][0].as_str().unwrap().contains("Bóng ma"),
+        "{}",
+        v["ghi_chu"]
+    );
+}
+
+#[test]
+fn i_td_17_default_and_overwrite_errors_and_corrupt_file() {
+    let (sv, rig) = start(vec![]);
+    let e = luu(
+        &rig,
+        &sv,
+        json!({"thao_tac": "mac_dinh", "ten": "Không có"}),
+    )
+    .unwrap_err();
+    assert!(e.contains("Không có"), "{e}");
+
+    for (ten, tv) in [
+        ("ALL", json!({})),
+        ("Không có", json!({})),
+        ("Một", json!({"nhom": [{"cot": "XX"}]})),
+    ] {
+        let e = luu(
+            &rig,
+            &sv,
+            json!({"thao_tac": "ghi_de", "ten": ten, "truy_van": tv}),
+        )
+        .unwrap_err();
+        assert!(!e.is_empty(), "{ten}");
+    }
+
+    // Corrupt file must not be overwritten by any new write op.
+    std::fs::write(rig.data().join("che-do-xem.json"), "{ not json").unwrap();
+    for op in [
+        json!({"thao_tac": "mac_dinh", "ten": "ALL"}),
+        json!({"thao_tac": "bo_mac_dinh"}),
+        json!({"thao_tac": "ghi_de", "ten": "X", "truy_van": {}}),
+    ] {
+        let e = luu(&rig, &sv, op).unwrap_err();
+        assert!(e.contains("che-do-xem.json"), "{e}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(rig.data().join("che-do-xem.json")).unwrap(),
+        "{ not json"
     );
 }
 
