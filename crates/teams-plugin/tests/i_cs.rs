@@ -503,7 +503,7 @@ fn cs_10_reactions_set_and_unset() {
         &sv,
         "POST /v1.0/teams/g1/channels/k1/messages/c1/setReaction",
     );
-    assert_eq!(than(&p[0]), json!({"reactionType": "like"}));
+    assert_eq!(than(&p[0]), json!({"reactionType": "👍"}));
     chay(
         &rig,
         &sv,
