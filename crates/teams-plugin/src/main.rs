@@ -8,6 +8,7 @@ mod hanh_dong;
 mod kho_lenh;
 mod kho_nen;
 mod nghe;
+mod tab_auto;
 mod tab_bang_don;
 mod tab_chi_tiet;
 mod tab_don;
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
         ["tab", "che-do-xem", rest @ ..] => tab_xem::chay(rest),
         ["tab", "che-do-xem-luu", rest @ ..] => tab_bang_don::luu(rest),
+        ["tab", "auto", rest @ ..] => tab_auto::chay(rest),
         ["tab", "tag", rest @ ..] => tab_tag::chay(rest),
         ["tab", "sua-nhieu", rest @ ..] => tab_sua_nhieu::chay(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
