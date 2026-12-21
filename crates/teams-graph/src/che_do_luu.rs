@@ -4,6 +4,7 @@
 
 use crate::bieu_mau::Cot;
 use crate::parse_graph::bo_dau;
+use crate::quy_tac_mau::{QuyTacMau, kiem_danh_sach};
 use crate::truy_van::{BoBa, TOI_DA_TEN_XEM};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,6 +24,8 @@ pub struct DaLuu {
     pub sap_xep: Value,
     #[serde(default)]
     pub loc: Value,
+    #[serde(default)]
+    pub mau: Vec<QuyTacMau>,
 }
 
 impl DaLuu {
@@ -73,6 +76,8 @@ pub struct SoLuu {
     pub danh_sach: BTreeMap<String, Vec<DaLuu>>,
     /// List id to the name of its default view; missing means `ALL`.
     pub mac_dinh: BTreeMap<String, String>,
+    /// List id to row colour rules of the built-in `ALL` view.
+    pub mau_all: BTreeMap<String, Vec<QuyTacMau>>,
 }
 
 impl SoLuu {
@@ -118,6 +123,45 @@ impl SoLuu {
         self.mac_dinh.remove(list_id);
     }
 
+    /// Row colour rules for a view (`ALL` or a saved view).
+    pub fn mau_cua(&self, list_id: &str, ten: &str) -> &[QuyTacMau] {
+        if ten == ALL {
+            self.mau_all.get(list_id).map_or(&[], Vec::as_slice)
+        } else {
+            self.cua(list_id)
+                .iter()
+                .find(|v| v.ten == ten)
+                .map_or(&[], |v| v.mau.as_slice())
+        }
+    }
+
+    /// Replaces the entire list of row colour rules for `ten` after validating them.
+    pub fn ghi_mau(
+        &mut self,
+        list_id: &str,
+        ten: &str,
+        ds: &[QuyTacMau],
+        cots: &[Cot],
+    ) -> Result<(), String> {
+        let ten = ten.trim();
+        let mau = kiem_danh_sach(ds, cots)?;
+        if ten == ALL {
+            if mau.is_empty() {
+                self.mau_all.remove(list_id);
+            } else {
+                self.mau_all.insert(list_id.to_string(), mau);
+            }
+            return Ok(());
+        }
+        let cu = self
+            .cua_mut(list_id)
+            .iter_mut()
+            .find(|v| v.ten == ten)
+            .ok_or_else(|| chi_doc_hay_khong_co(ten))?;
+        cu.mau = mau;
+        Ok(())
+    }
+
     fn cua_mut(&mut self, list_id: &str) -> &mut Vec<DaLuu> {
         self.danh_sach.entry(list_id.to_string()).or_default()
     }
@@ -152,19 +196,37 @@ impl SoLuu {
         ba: &Value,
         cots: &[Cot],
     ) -> Result<(), String> {
+        self.them_kem_mau(list_id, ten, ba, &[], cots)
+    }
+
+    /// Saves the triple and optional row colour rules under a new name (spec 4.5a).
+    pub fn them_kem_mau(
+        &mut self,
+        list_id: &str,
+        ten: &str,
+        ba: &Value,
+        mau: &[QuyTacMau],
+        cots: &[Cot],
+    ) -> Result<(), String> {
         let ten = self.ten_hop_le(list_id, ten, None)?;
+        let mau = if mau.is_empty() {
+            Vec::new()
+        } else {
+            kiem_danh_sach(mau, cots)?
+        };
         let v = DaLuu {
             ten,
             nhom: ba["nhom"].clone(),
             sap_xep: ba["sap_xep"].clone(),
             loc: ba["loc"].clone(),
+            mau,
         };
         v.ba(cots)?;
         self.cua_mut(list_id).push(v);
         Ok(())
     }
 
-    /// Overwrites the triple of an existing saved view; keeps its name and default status.
+    /// Overwrites the triple of an existing saved view; keeps its name, default status and colour rules.
     pub fn ghi_de(
         &mut self,
         list_id: &str,
@@ -181,6 +243,7 @@ impl SoLuu {
             nhom: ba["nhom"].clone(),
             sap_xep: ba["sap_xep"].clone(),
             loc: ba["loc"].clone(),
+            mau: Vec::new(),
         };
         moi.ba(cots)?;
         let cu = self

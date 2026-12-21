@@ -3,6 +3,7 @@
 //! The parsing modules were moved here from the OhtaTeams app and keep its
 //! Vietnamese identifiers.
 
+pub mod auto_rule;
 pub mod bieu_mau;
 pub mod bieu_thuc;
 pub mod cau_hinh;
@@ -21,6 +22,7 @@ pub mod loc;
 pub mod models;
 pub mod nguon;
 pub mod parse_graph;
+pub mod quy_tac_mau;
 pub mod song_song;
 pub mod tag;
 pub mod tai_khoan;

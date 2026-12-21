@@ -15,6 +15,9 @@ use teams_graph::che_do_luu::{ALL, SoLuu};
 use teams_graph::che_do_xem::{gia_tri, o_chu as o_chu_sp};
 use teams_graph::graph_client::GraphClient;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
+use teams_graph::quy_tac_mau::{
+    cot_can_doc, doc_tu_json as doc_quy_tac_json, ds_json as mau_ds_json, quy_tac_mau,
+};
 use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, thu_muc_du_lieu};
 use teams_graph::truy_van::{
     BoBa, CtxXml, LO_MAC_DINH, LO_TOI_DA, Muc, TRANG_THAI_XONG, Trang, ViTri, dau_van_tay,
@@ -72,8 +75,8 @@ pub(crate) fn dinh_nghia(c: &Cot) -> Value {
     v
 }
 
-/// `ALL`, then the saved views, each with its triple and `mac_dinh` flag.
-fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
+/// `ALL`, then the saved views, each with its triple, `mac_dinh` flag and colour rules.
+fn ds_che_do(n: &Nguon, so: &SoLuu, cots: Option<&[Cot]>) -> Vec<Value> {
     let md_raw = so.mac_dinh_cua(&n.list_id);
     let md = if md_raw == ALL || so.cua(&n.list_id).iter().any(|v| v.ten == md_raw) {
         md_raw
@@ -85,6 +88,7 @@ fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
         "co_san": true,
         "mac_dinh": md == ALL,
         "ba": BoBa::default().json(),
+        "mau": mau_ds_json(so.mau_cua(&n.list_id, ALL), cots),
     })];
     ds.extend(so.cua(&n.list_id).iter().map(|v| {
         json!({
@@ -92,6 +96,7 @@ fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
             "co_san": false,
             "mac_dinh": md == v.ten,
             "ba": {"nhom": v.nhom, "sap_xep": v.sap_xep, "loc": v.loc},
+            "mau": mau_ds_json(&v.mau, cots),
         })
     }));
     ds
@@ -278,6 +283,14 @@ pub(crate) fn tra_loi(
     vao.ba.tag = crate::tab_tag::chon_tag(&stdin["truy_van"], nguon, &tk.nhan, cots, thu_muc)?;
     let sp = rt.block_on(gc.doc_che_do_sp(nguon)).unwrap_or_default();
     let hien = cot_hien(&sp, nguon, cots);
+    let qt = so.mau_cua(&nguon.list_id, &vao.che_do);
+    // Include hidden columns needed by active colour rules without adding them to the displayed table.
+    let mut doc_cot = hien.clone();
+    for c in cot_can_doc(qt, cots) {
+        if !doc_cot.contains(&c) {
+            doc_cot.push(c);
+        }
+    }
     let xong = trang_thai_xong();
     let ctx = CtxXml {
         trang_thai: nguon.cot(Vai::TrangThai),
@@ -299,7 +312,7 @@ pub(crate) fn tra_loi(
         .filter(|_| vao.ba.sap_xep.is_none() && vao.ba.nhom.is_empty());
     let them = |x: Result<String, String>| x.map(|x| them_vao_xml(&x, &tim.them));
     let lo_sql = hang.map_or(vao.lo, |i| i.len().max(1));
-    let xml = them(viewxml(&vao.ba, &hien, cots, &ctx, lo_sql))?;
+    let xml = them(viewxml(&vao.ba, &doc_cot, cots, &ctx, lo_sql))?;
     let dau = dau_van_tay(&xml);
     let (vt, x) = vao.con_tro.clone().unwrap_or_default();
     let (_, href, truoc, _) = &vt;
@@ -335,7 +348,7 @@ pub(crate) fn tra_loi(
         (goc, muc, tiep) =
             xep_trang_nhieu(&gt, &vao.ba.nhom[1..], vao.lo, vt.clone(), |g, h, lo| {
                 lay(
-                    &them(viewxml_nhom(&vao.ba, &hien, cots, &ctx, lo, &gt[g]))?,
+                    &them(viewxml_nhom(&vao.ba, &doc_cot, cots, &ctx, lo, &gt[g]))?,
                     h,
                 )
             })?;
@@ -347,7 +360,7 @@ pub(crate) fn tra_loi(
         tong = if vao.con_tro.is_some() {
             None
         } else {
-            lay(&them(viewxml(&khong, &hien, cots, &ctx, 1))?, "")?.tong
+            lay(&them(viewxml(&khong, &doc_cot, cots, &ctx, 1))?, "")?.tong
         };
     } else {
         let mut trang = lay(&xml, if hang.is_some() { "" } else { href })?;
@@ -424,18 +437,22 @@ pub(crate) fn tra_loi(
                 if co_nhom {
                     x["nhom"] = json!(nhom);
                 }
-                let mau = bieu_thuc.as_ref().and_then(|bt| {
-                    let tra = |n: &str| cot_cua_dong(r, n);
-                    let toi = Some(tk.email.as_str()).filter(|e| !e.is_empty());
-                    mau_dong(
-                        bt,
-                        &BoiCanh {
-                            bay_gio,
-                            toi,
-                            cot: &tra,
-                        },
-                    )
-                });
+                let mau = if !qt.is_empty() {
+                    quy_tac_mau(qt, r, cots, bay_gio.date()).map(str::to_owned)
+                } else {
+                    bieu_thuc.as_ref().and_then(|bt| {
+                        let tra = |n: &str| cot_cua_dong(r, n);
+                        let toi = Some(tk.email.as_str()).filter(|e| !e.is_empty());
+                        mau_dong(
+                            bt,
+                            &BoiCanh {
+                                bay_gio,
+                                toi,
+                                cot: &tra,
+                            },
+                        )
+                    })
+                };
                 if let Some(m) = mau {
                     x["color"] = json!(m);
                 }
@@ -464,7 +481,7 @@ pub(crate) fn tra_loi(
         "nguon": nguon.ten,
         "che_do_xem": vao.che_do,
         "ap_dung": vao.ba.json(),
-        "ds_che_do_xem": ds_che_do(nguon, &so),
+        "ds_che_do_xem": ds_che_do(nguon, &so, Some(cots)),
         "columns": titles,
         "cot_hien": hien,
         "dong": dong,
@@ -504,7 +521,7 @@ fn ten_loai_sp(c: &Cot) -> &'static str {
     }
 }
 
-/// `teams-plugin tab che-do-xem-luu [nguon]`: `thao_tac` is `ds`, `luu`, `ghi_de`, `doi_ten`, `xoa`, `mac_dinh` or `bo_mac_dinh`.
+/// `teams-plugin tab che-do-xem-luu [nguon]`: `thao_tac` is `ds`, `luu`, `ghi_de`, `doi_ten`, `xoa`, `mac_dinh`, `bo_mac_dinh` or `mau_ghi`.
 pub fn luu(args: &[&str]) -> Result<Value, String> {
     let stdin = doc_stdin()?;
     let inputs = lay_inputs(&stdin);
@@ -513,6 +530,7 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
     let nguon = chon_nguon_tab(&so_nguon, o_chu(&inputs, "nguon"), args.first().copied())?;
     let mut so = SoLuu::doc(&thu_muc)?;
     let ten = stdin["ten"].as_str().unwrap_or("");
+    let mut cots_cache = None;
     let thong_bao = match stdin["thao_tac"].as_str().unwrap_or("ds") {
         "ds" => String::new(),
         "luu" => {
@@ -522,9 +540,11 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
             let mo_ta = rt
                 .block_on(bieu_mau_tai(&gc, nguon, &thu_muc, SystemTime::now()))
                 .map_err(|e| e.msg())?;
+            let mau = doc_quy_tac_json(&stdin["mau"])?;
             // The triple is run through the same parser as a query, so a bad one is not saved.
-            so.them(&nguon.list_id, ten, &stdin["truy_van"], &mo_ta.cot)?;
+            so.them_kem_mau(&nguon.list_id, ten, &stdin["truy_van"], &mau, &mo_ta.cot)?;
             so.ghi(&thu_muc)?;
+            cots_cache = Some(mo_ta.cot);
             format!("Đã lưu chế độ xem `{}`.", ten.trim())
         }
         "ghi_de" => {
@@ -536,7 +556,21 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
                 .map_err(|e| e.msg())?;
             so.ghi_de(&nguon.list_id, ten, &stdin["truy_van"], &mo_ta.cot)?;
             so.ghi(&thu_muc)?;
+            cots_cache = Some(mo_ta.cot);
             format!("Đã lưu bộ lọc cho `{}`.", ten.trim())
+        }
+        "mau_ghi" => {
+            let so_tk = SoTaiKhoan::doc(&thu_muc)?;
+            let tk = chon_tai_khoan_tab(&so_tk, "", None)?;
+            let (gc, rt) = mo_client(tk)?;
+            let mo_ta = rt
+                .block_on(bieu_mau_tai(&gc, nguon, &thu_muc, SystemTime::now()))
+                .map_err(|e| e.msg())?;
+            let mau = doc_quy_tac_json(&stdin["mau"])?;
+            so.ghi_mau(&nguon.list_id, ten, &mau, &mo_ta.cot)?;
+            so.ghi(&thu_muc)?;
+            cots_cache = Some(mo_ta.cot);
+            format!("Đã lưu quy tắc màu cho `{}`.", ten.trim())
         }
         "doi_ten" => {
             let moi = stdin["ten_moi"].as_str().unwrap_or("");
@@ -561,14 +595,14 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
         }
         t => {
             return Err(format!(
-                "Thao tác `{t}` không có (ds, luu, ghi_de, doi_ten, xoa, mac_dinh, bo_mac_dinh)"
+                "Thao tác `{t}` không có (ds, luu, ghi_de, doi_ten, xoa, mac_dinh, bo_mac_dinh, mau_ghi)"
             ));
         }
     };
     Ok(json!({
         "view": "che_do_xem_ds",
         "nguon": nguon.ten,
-        "ds_che_do_xem": ds_che_do(nguon, &so),
+        "ds_che_do_xem": ds_che_do(nguon, &so, cots_cache.as_deref()),
         "thong_bao": thong_bao,
     }))
 }

@@ -895,6 +895,52 @@ impl Kho {
     }
 }
 
+/// Minimal order fields used to match Teams messages and filter AI-assigned orders.
+#[derive(Debug, Clone)]
+pub struct DonTomTat {
+    pub id: String,
+    pub ma: String,
+    pub nguoi_lam: String,
+    pub nguoi_check: String,
+}
+
+/// Maps `source_name -> lowercased order code -> DonTomTat` for matching
+/// channel messages to local orders without extra Graph requests.
+pub fn ban_do_don_thong_bao(thu_muc: &Path) -> BTreeMap<String, BTreeMap<String, DonTomTat>> {
+    let mut map: BTreeMap<String, BTreeMap<String, DonTomTat>> = BTreeMap::new();
+    let db = thu_muc.join(TEN_TEP);
+    let Ok(conn) = Connection::open(db) else {
+        return map;
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT m.nguon, d.id, d.ma, d.nguoi_lam, d.nguoi_check
+         FROM kho_don d
+         JOIN kho_meta m ON m.khoa = d.khoa",
+    ) else {
+        return map;
+    };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            DonTomTat {
+                id: r.get::<_, i64>(1)?.to_string(),
+                ma: r.get::<_, String>(2)?,
+                nguoi_lam: r.get::<_, String>(3)?,
+                nguoi_check: r.get::<_, String>(4)?,
+            },
+        ))
+    }) else {
+        return map;
+    };
+    for (nguon, don) in rows.flatten() {
+        let key = don.ma.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            map.entry(nguon).or_default().insert(key, don);
+        }
+    }
+    map
+}
+
 /// Folds one character the way `bo_dau` does, without the trim.
 fn bo_dau_ky_tu(c: char) -> String {
     let mut s = String::new();
