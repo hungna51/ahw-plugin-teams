@@ -245,7 +245,7 @@ fn ra_chu(v: &Gt) -> String {
 }
 
 /// The date part as it is written, no change of zone: `2026-12-17T00:00:00Z` is the 17th.
-fn doc_ngay(s: &str) -> Option<NaiveDateTime> {
+pub(crate) fn doc_ngay(s: &str) -> Option<NaiveDateTime> {
     let s = s.trim();
     let phan_ngay = s.get(..10)?;
     let ngay = NaiveDate::parse_from_str(phan_ngay, "%Y-%m-%d")
