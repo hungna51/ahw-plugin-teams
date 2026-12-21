@@ -415,11 +415,17 @@ impl GraphClient {
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );
-        let mut tin = doc_tin(
-            &self
-                .get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC))
-                .await?,
-        );
+        // Teams may return 404 for a thread's root message (e.g. deleted card) while /replies
+        // still succeeds; keep reading replies and only fail if no message can be loaded.
+        let mut loi_goc = None;
+        let mut tin = match self.get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC)).await {
+            Ok(js) => doc_tin(&js),
+            Err(e) if e.msg().starts_with("Graph 404") => {
+                loi_goc = Some(e);
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
         // 50 replies a page; 20 pages cover a thread of 1000 replies.
         for trang in self
             .get_trang(
@@ -429,6 +435,11 @@ impl GraphClient {
             .await?
         {
             tin.extend(doc_tin(&trang));
+        }
+        if tin.is_empty()
+            && let Some(e) = loi_goc
+        {
+            return Err(e);
         }
         tin.sort_by_key(|t| t.luc);
         Ok(tin)

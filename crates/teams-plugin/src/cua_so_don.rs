@@ -329,8 +329,16 @@ async fn tep_mo(gc: &GraphClient, n: &Nguon, don: &str, duong: &str, thu_muc: &P
 async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<Value> {
     let toi = gc.tai_khoan().id.clone();
     let mut chuoi = Vec::new();
+    let mut loi_404 = None;
     for (cot, h) in chuoi_cua_don(gc, n, don).await? {
-        let tin = gc.tai_chuoi_cua(n, &h).await.map_err(|e| e.msg())?;
+        let tin = match gc.tai_chuoi_cua(n, &h).await {
+            Ok(t) => t,
+            Err(e) if e.msg().starts_with("Graph 404") => {
+                loi_404 = Some(e.msg());
+                continue;
+            }
+            Err(e) => return Err(e.msg()),
+        };
         let anh = tai_anh_cuc_bo(gc, n, thu_muc, don, &tin).await;
         let tin: Vec<Value> = tin
             .iter()
@@ -338,6 +346,11 @@ async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<
             .map(|(i, t)| json_tin(t, &toi, anh.get(i).cloned().unwrap_or_default()))
             .collect();
         chuoi.push(json!({ "id": h.conv_id, "kenh": h.channel_id, "cot": cot, "tin": tin }));
+    }
+    if chuoi.is_empty()
+        && let Some(e) = loi_404
+    {
+        return Err(e);
     }
     Ok(json!({
         "lenh": "chat-doc",
