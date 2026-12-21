@@ -393,6 +393,39 @@ fn cs_07_chat_doc_reads_two_threads_with_reactions() {
 }
 
 #[test]
+fn cs_07_chat_doc_keeps_replies_when_root_returns_404() {
+    let routes = vec![
+        route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/replies",
+            "200 OK",
+            json!({"value": [tin("m2", "2", "aad-b", "Trần Thị B", "<p>vẫn còn</p>")]}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1",
+            "404 Not Found",
+            json!({"error": {"code": "NotFound", "message": "UnknownError"}}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c2/replies",
+            "200 OK",
+            json!({"value": []}),
+        ),
+        route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c2",
+            "200 OK",
+            tin("c2", "4", "aad-b", "Trần Thị B", "<p>chuỗi hai</p>"),
+        ),
+    ];
+    let (rig, sv) = start(nen(routes));
+    let r = chay(&rig, &sv, "chat-doc", json!({"don": "7"}));
+    let ds = r["chuoi"].as_array().unwrap();
+    assert_eq!(ds.len(), 2);
+    assert_eq!(ds[0]["tin"].as_array().unwrap().len(), 1);
+    assert_eq!(ds[0]["tin"][0]["noi_dung"], "vẫn còn");
+    assert_eq!(ds[1]["tin"][0]["noi_dung"], "chuỗi hai");
+}
+
+#[test]
 fn cs_08_thread_columns_come_from_the_setting() {
     let (rig, sv) = start(nen(tra_loi_phan_ung()));
     let out = chay_raw(
