@@ -376,6 +376,30 @@ fn bo_the_html(s: &str) -> String {
         .to_owned()
 }
 
+fn chuan_chu_de(s: &str) -> String {
+    let mut t = s.trim().to_lowercase();
+    loop {
+        if let Some(rest) = t.strip_prefix("re:") {
+            t = rest.trim().to_owned();
+        } else if let Some(rest) = t.strip_prefix("fw:") {
+            t = rest.trim().to_owned();
+        } else {
+            break;
+        }
+    }
+    if let Some(pos) = t.rfind(" (")
+        && t.ends_with(')')
+        && t[pos + 2..t.len() - 1].chars().all(|c| c.is_ascii_digit())
+    {
+        t.truncate(pos);
+    }
+    t.trim().to_owned()
+}
+
+fn co_dau_chuyen_tiep(text: &str, kenh_nguon: &str) -> bool {
+    text.contains(FWD_MARK) || text.starts_with(&format!("[{}]", kenh_nguon.trim()))
+}
+
 #[allow(clippy::type_complexity)]
 fn chay_tin_moi(
     qt: &teams_graph::auto_rule::QuyTacAuto,
@@ -386,14 +410,20 @@ fn chay_tin_moi(
     dry_run: bool,
 ) -> Result<(String, Vec<String>, Vec<Value>, Vec<String>, Vec<Value>), String> {
     let so_tk = SoTaiKhoan::doc(thu_muc)?;
-    let tk = chon_tai_khoan_tab(&so_tk, "", None)?;
+    // Strictly use the AI account (never the main/workflow account).
+    let ai_nhan = so_tk
+        .mac_dinh_ai
+        .as_deref()
+        .ok_or("Chưa đặt tài khoản AI mặc định trong tab Tài khoản Teams")?;
+    let tk = so_tk.tim(ai_nhan)?;
     let (gc, rt) = mo_client(tk)?;
     let hom_nay = bay_gio_may().date();
 
     let all_chs = rt.block_on(nap_tat_ca_kenh(&gc))?;
-    let (src_tid, src_cid, src_label) = tim_trong_danh_sach(&all_chs, kenh_nguon)?;
-    // Pre-resolve every destination channel once before the message loop.
+    let (src_tid, src_cid, _src_label) = tim_trong_danh_sach(&all_chs, kenh_nguon)?;
+    // Pre-resolve every destination channel AND its recent thread subjects once.
     let mut dst_map: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut dst_threads: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for hd in &qt.lam {
         let dst_name = match hd {
             HanhDong::ChuyenTiepTin { kenh_dich } | HanhDong::GuiTin { kenh_dich, .. } => {
@@ -405,7 +435,31 @@ fn chay_tin_moi(
             && !dst_map.contains_key(dn)
         {
             let (dt, dc, _) = tim_trong_danh_sach(&all_chs, dn)?;
+            let mut sub_map = BTreeMap::new();
+            let durl = format!(
+                "/teams/{}/channels/{}/messages?$top=30",
+                urlencoding::encode(&dt),
+                urlencoding::encode(&dc)
+            );
+            if let Ok(draw) = rt.block_on(gc.get_json(YeuCau::get(&durl).scope(SCOPE_CHAT_DOC)))
+                && let Ok(dv) = serde_json::from_str::<Value>(&draw)
+                && let Some(arr) = dv["value"].as_array()
+            {
+                for m in arr {
+                    if m["deletedDateTime"].is_string() {
+                        continue;
+                    }
+                    let Some(id) = m["id"].as_str() else {
+                        continue;
+                    };
+                    let subj = chuan_chu_de(m["subject"].as_str().unwrap_or(""));
+                    if !subj.is_empty() {
+                        sub_map.entry(subj).or_insert_with(|| id.to_owned());
+                    }
+                }
+            }
             dst_map.insert(dn.to_owned(), (dt, dc));
+            dst_threads.insert(dn.to_owned(), sub_map);
         }
     }
 
@@ -463,7 +517,7 @@ fn chay_tin_moi(
         let subject = th["subject"].as_str().unwrap_or("").trim().to_owned();
         let body_html = th["body"]["content"].as_str().unwrap_or("");
         let text = bo_the_html(body_html);
-        if !text.is_empty() && !text.contains(FWD_MARK) {
+        if !text.is_empty() && !co_dau_chuyen_tiep(&text, kenh_nguon) {
             let sender = th["from"]["user"]["displayName"]
                 .as_str()
                 .unwrap_or("Teams")
@@ -479,7 +533,7 @@ fn chay_tin_moi(
             };
             let rhtml = rep["body"]["content"].as_str().unwrap_or("");
             let rtext = bo_the_html(rhtml);
-            if !rtext.is_empty() && !rtext.contains(FWD_MARK) {
+            if !rtext.is_empty() && !co_dau_chuyen_tiep(&rtext, kenh_nguon) {
                 let rsender = rep["from"]["user"]["displayName"]
                     .as_str()
                     .unwrap_or("Teams")
@@ -495,6 +549,7 @@ fn chay_tin_moi(
     let mut wf_goi = Vec::new();
     let mut so_tin = 0usize;
     let first_run = da_xu_ly.is_empty();
+    let luc = luc_hien_tai();
 
     for (msg_id, sender, subject, text) in items {
         let key = format!("tin:{msg_id}");
@@ -513,15 +568,20 @@ fn chay_tin_moi(
         for hd in &qt.lam {
             match hd {
                 HanhDong::ChuyenTiepTin { kenh_dich } => {
-                    actions_desc.push(format!("chuyển tiếp tới {kenh_dich}"));
+                    let norm_subj = chuan_chu_de(&subject);
+                    let reply_to = dst_threads
+                        .get(kenh_dich)
+                        .and_then(|m| m.get(&norm_subj))
+                        .cloned();
+                    actions_desc.push(if reply_to.is_some() {
+                        format!("trả lời vào chuỗi `{subject}` ở {kenh_dich}")
+                    } else {
+                        format!("đăng mới ở {kenh_dich}")
+                    });
                     if !dry_run {
                         let (dst_tid, dst_cid) = &dst_map[kenh_dich];
-                        let head = if subject.is_empty() {
-                            format!("{FWD_MARK}{src_label}] {sender}:")
-                        } else {
-                            format!("{FWD_MARK}{src_label} · {subject}] {sender}:")
-                        };
-                        let payload = json!({
+                        let head = format!("[{}] {sender} · {luc}", kenh_nguon.trim());
+                        let mut payload = json!({
                             "body": {
                                 "contentType": "html",
                                 "content": format!(
@@ -531,11 +591,23 @@ fn chay_tin_moi(
                                 ),
                             }
                         });
-                        let purl = format!(
-                            "/teams/{}/channels/{}/messages",
-                            urlencoding::encode(dst_tid),
-                            urlencoding::encode(dst_cid)
-                        );
+                        let purl = if let Some(parent_id) = reply_to {
+                            format!(
+                                "/teams/{}/channels/{}/messages/{}/replies",
+                                urlencoding::encode(dst_tid),
+                                urlencoding::encode(dst_cid),
+                                urlencoding::encode(&parent_id)
+                            )
+                        } else {
+                            if !subject.is_empty() {
+                                payload["subject"] = json!(subject);
+                            }
+                            format!(
+                                "/teams/{}/channels/{}/messages",
+                                urlencoding::encode(dst_tid),
+                                urlencoding::encode(dst_cid)
+                            )
+                        };
                         rt.block_on(
                             gc.gui(YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI)),
                         )
