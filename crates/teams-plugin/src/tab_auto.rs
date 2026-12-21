@@ -419,7 +419,7 @@ fn ma_chu_de(subject: &str, body_text: &str) -> String {
     String::new()
 }
 
-fn ma_chu_de_tu_tin(m: &Value) -> String {
+pub(crate) fn ma_chu_de_tu_tin(m: &Value) -> String {
     let body_txt = bo_the_html(m["body"]["content"].as_str().unwrap_or(""));
     let s = ma_chu_de(m["subject"].as_str().unwrap_or(""), &body_txt);
     if !s.is_empty() {

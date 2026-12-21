@@ -57,6 +57,27 @@ label = "Thư mục tải tệp"
 kind = "dir"
 description = "Thư mục lưu tệp đính kèm khi bấm Tải tệp ở chi tiết đơn (mặc định: thư mục Downloads)."
 
+[[setting]]
+key = "tb_tat_ca"
+label = "Thông báo: Tất cả thông báo"
+kind = "bool"
+default = false
+description = "Bật để nhận thông báo của mọi tin nhắn mới và mọi lượt tag trên kênh (bỏ qua 2 bộ lọc bên dưới)."
+
+[[setting]]
+key = "tb_don_ai"
+label = "Thông báo: Chỉ nhận đơn của AI làm"
+kind = "bool"
+default = false
+description = "Chỉ nhận thông báo từ các đơn có cột Người làm hoặc Người check là tài khoản AI mặc định."
+
+[[setting]]
+key = "tb_chi_tag"
+label = "Thông báo: Chỉ nhận tag của nick"
+kind = "bool"
+default = true
+description = "Chỉ nhận thông báo khi tin nhắn có @tag tài khoản đã đăng nhập (vd Main, AI)."
+
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
 # Khối nhận tham số ở cổng `in` (JSON); `nguon` và `tai_khoan` đặt được qua `config` của khối (cổng `in` đè `config`).
 # Tham số chung: `nguon` (tên nguồn; bỏ được khi chỉ có một nguồn), `tai_khoan` (nhãn; bỏ thì dùng tài khoản mặc định).

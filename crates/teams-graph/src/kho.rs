@@ -895,6 +895,46 @@ impl Kho {
     }
 }
 
+/// Maps `source_name -> lowercased order code -> (id, ma, nguoi_lam, nguoi_check)` for matching
+/// channel messages to local orders without extra Graph requests.
+pub fn ban_do_don_thong_bao(
+    thu_muc: &Path,
+) -> BTreeMap<String, BTreeMap<String, (String, String, String, String)>> {
+    let mut map: BTreeMap<String, BTreeMap<String, (String, String, String, String)>> =
+        BTreeMap::new();
+    let db = thu_muc.join(TEN_TEP);
+    let Ok(conn) = Connection::open(db) else {
+        return map;
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT m.nguon, d.id, d.ma, d.nguoi_lam, d.nguoi_check
+         FROM kho_don d
+         JOIN kho_meta m ON m.khoa = d.khoa",
+    ) else {
+        return map;
+    };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?.to_string(),
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    }) else {
+        return map;
+    };
+    for (nguon, id, ma, nguoi_lam, nguoi_check) in rows.flatten() {
+        let key = ma.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            map.entry(nguon)
+                .or_default()
+                .insert(key, (id, ma, nguoi_lam, nguoi_check));
+        }
+    }
+    map
+}
+
 /// Folds one character the way `bo_dau` does, without the trim.
 fn bo_dau_ky_tu(c: char) -> String {
     let mut s = String::new();
