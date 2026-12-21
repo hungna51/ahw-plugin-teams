@@ -895,13 +895,19 @@ impl Kho {
     }
 }
 
-/// Maps `source_name -> lowercased order code -> (id, ma, nguoi_lam, nguoi_check)` for matching
+/// Minimal order fields used to match Teams messages and filter AI-assigned orders.
+#[derive(Debug, Clone)]
+pub struct DonTomTat {
+    pub id: String,
+    pub ma: String,
+    pub nguoi_lam: String,
+    pub nguoi_check: String,
+}
+
+/// Maps `source_name -> lowercased order code -> DonTomTat` for matching
 /// channel messages to local orders without extra Graph requests.
-pub fn ban_do_don_thong_bao(
-    thu_muc: &Path,
-) -> BTreeMap<String, BTreeMap<String, (String, String, String, String)>> {
-    let mut map: BTreeMap<String, BTreeMap<String, (String, String, String, String)>> =
-        BTreeMap::new();
+pub fn ban_do_don_thong_bao(thu_muc: &Path) -> BTreeMap<String, BTreeMap<String, DonTomTat>> {
+    let mut map: BTreeMap<String, BTreeMap<String, DonTomTat>> = BTreeMap::new();
     let db = thu_muc.join(TEN_TEP);
     let Ok(conn) = Connection::open(db) else {
         return map;
@@ -916,20 +922,20 @@ pub fn ban_do_don_thong_bao(
     let Ok(rows) = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?.to_string(),
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
+            DonTomTat {
+                id: r.get::<_, i64>(1)?.to_string(),
+                ma: r.get::<_, String>(2)?,
+                nguoi_lam: r.get::<_, String>(3)?,
+                nguoi_check: r.get::<_, String>(4)?,
+            },
         ))
     }) else {
         return map;
     };
-    for (nguon, id, ma, nguoi_lam, nguoi_check) in rows.flatten() {
-        let key = ma.trim().to_ascii_lowercase();
+    for (nguon, don) in rows.flatten() {
+        let key = don.ma.trim().to_ascii_lowercase();
         if !key.is_empty() {
-            map.entry(nguon)
-                .or_default()
-                .insert(key, (id, ma, nguoi_lam, nguoi_check));
+            map.entry(nguon).or_default().insert(key, don);
         }
     }
     map

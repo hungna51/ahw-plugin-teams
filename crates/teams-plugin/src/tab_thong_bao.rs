@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::SystemTime;
 use teams_graph::chat::moc_ms;
 use teams_graph::graph_client::{SCOPE_CHAT_DOC, YeuCau};
-use teams_graph::kho::ban_do_don_thong_bao;
+use teams_graph::kho::{DonTomTat as DonInfo, ban_do_don_thong_bao};
 use teams_graph::nguon::SoNguon;
 use teams_graph::song_song::chay_song_song;
 use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
@@ -29,12 +29,8 @@ struct MocThongBao {
     da_bao: Vec<String>,
 }
 
-#[derive(Clone)]
-struct DonInfo {
-    id: String,
-    ma: String,
-    nguoi_lam: String,
-    nguoi_check: String,
+fn doc_ban_do_don(thu_muc: &Path) -> BTreeMap<String, BTreeMap<String, DonInfo>> {
+    ban_do_don_thong_bao(thu_muc)
 }
 
 #[derive(Clone, Copy)]
@@ -81,29 +77,6 @@ fn ghi_moc(thu_muc: &Path, moc: &MocThongBao) {
     if let Err(e) = ghi {
         eprintln!("không ghi được {}: {e}", dich.display());
     }
-}
-
-fn doc_ban_do_don(thu_muc: &Path) -> BTreeMap<String, BTreeMap<String, DonInfo>> {
-    ban_do_don_thong_bao(thu_muc)
-        .into_iter()
-        .map(|(nguon, inner)| {
-            let converted = inner
-                .into_iter()
-                .map(|(k, (id, ma, nguoi_lam, nguoi_check))| {
-                    (
-                        k,
-                        DonInfo {
-                            id,
-                            ma,
-                            nguoi_lam,
-                            nguoi_check,
-                        },
-                    )
-                })
-                .collect();
-            (nguon, converted)
-        })
-        .collect()
 }
 
 fn don_cua_ai(don: &DonInfo, ai_keys: &[String]) -> bool {
