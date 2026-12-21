@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::SystemTime;
 use teams_graph::bieu_mau::{Cot, bieu_mau_tai};
 use teams_graph::bieu_thuc::{BoiCanh, bay_gio_may, lay_bieu_thuc, mau_dong};
-use teams_graph::che_do_luu::{ALL, SoLuu, TIEN_DO, tien_do};
+use teams_graph::che_do_luu::{ALL, SoLuu};
 use teams_graph::che_do_xem::{gia_tri, o_chu as o_chu_sp};
 use teams_graph::graph_client::GraphClient;
 use teams_graph::nguon::{Nguon, SoNguon, Vai};
@@ -72,18 +72,27 @@ pub(crate) fn dinh_nghia(c: &Cot) -> Value {
     v
 }
 
-/// The built-in views, then the saved ones, each with its triple.
+/// `ALL`, then the saved views, each with its triple and `mac_dinh` flag.
 fn ds_che_do(n: &Nguon, so: &SoLuu) -> Vec<Value> {
-    let tien = tien_do(n)
-        .map(|b| b.json())
-        .unwrap_or_else(|_| BoBa::default().json());
-    let mut ds = vec![
-        json!({"ten": ALL, "co_san": true, "ba": BoBa::default().json()}),
-        json!({"ten": TIEN_DO, "co_san": true, "ba": tien}),
-    ];
+    let md_raw = so.mac_dinh_cua(&n.list_id);
+    let md = if md_raw == ALL || so.cua(&n.list_id).iter().any(|v| v.ten == md_raw) {
+        md_raw
+    } else {
+        ALL
+    };
+    let mut ds = vec![json!({
+        "ten": ALL,
+        "co_san": true,
+        "mac_dinh": md == ALL,
+        "ba": BoBa::default().json(),
+    })];
     ds.extend(so.cua(&n.list_id).iter().map(|v| {
-        json!({"ten": v.ten, "co_san": false,
-            "ba": {"nhom": v.nhom, "sap_xep": v.sap_xep, "loc": v.loc}})
+        json!({
+            "ten": v.ten,
+            "co_san": false,
+            "mac_dinh": md == v.ten,
+            "ba": {"nhom": v.nhom, "sap_xep": v.sap_xep, "loc": v.loc},
+        })
     }));
     ds
 }
@@ -159,11 +168,31 @@ pub(crate) struct Vao {
 
 pub(crate) fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result<Vao, String> {
     let mut ghi_chu = Vec::new();
-    let ten = tv["che_do_xem"].as_str().unwrap_or(ALL);
+    let mac_dinh = so.mac_dinh_cua(&n.list_id);
+    let ten = tv["che_do_xem"].as_str().unwrap_or(mac_dinh);
+    let resolve_default = |ghi_chu: &mut Vec<String>| -> (String, BoBa) {
+        if mac_dinh == ALL {
+            return (ALL.to_string(), BoBa::default());
+        }
+        if let Some(v) = so.cua(&n.list_id).iter().find(|v| v.ten == mac_dinh) {
+            match v.ba(cots) {
+                Ok(b) => (mac_dinh.to_string(), b),
+                Err(e) => {
+                    ghi_chu.push(format!(
+                        "Chế độ xem `{mac_dinh}` không dùng được ({e}), đang hiện ALL."
+                    ));
+                    (ALL.to_string(), BoBa::default())
+                }
+            }
+        } else {
+            ghi_chu.push(format!(
+                "Không còn chế độ xem mặc định `{mac_dinh}`, đang hiện ALL."
+            ));
+            (ALL.to_string(), BoBa::default())
+        }
+    };
     let (mut che_do, mut ba) = if ten == ALL {
         (ALL.to_string(), BoBa::default())
-    } else if ten == TIEN_DO {
-        (TIEN_DO.to_string(), tien_do(n)?)
     } else if let Some(v) = so.cua(&n.list_id).iter().find(|v| v.ten == ten) {
         match v.ba(cots) {
             Ok(b) => (ten.to_string(), b),
@@ -174,12 +203,17 @@ pub(crate) fn doc_vao(tv: &Value, n: &Nguon, cots: &[Cot], so: &SoLuu) -> Result
                 (ALL.to_string(), BoBa::default())
             }
         }
+    } else if ten == mac_dinh {
+        resolve_default(&mut ghi_chu)
     } else {
-        ghi_chu.push(format!("Không còn chế độ xem `{ten}`, đang hiện ALL."));
-        (ALL.to_string(), BoBa::default())
+        let (fb_name, fb_ba) = resolve_default(&mut ghi_chu);
+        ghi_chu.push(format!(
+            "Không còn chế độ xem `{ten}`, đang hiện {fb_name}."
+        ));
+        (fb_name, fb_ba)
     };
     ba.ghi_de(tv, cots)?;
-    // A saved view or Tiến độ may group by a column that cannot be grouped now.
+    // A saved view may group by a column that cannot be grouped now.
     if let Err(e) = ba.kiem_nhom(cots) {
         ghi_chu.push(format!(
             "Chế độ xem `{che_do}` không dùng được ({e}), đang hiện ALL."
@@ -470,7 +504,7 @@ fn ten_loai_sp(c: &Cot) -> &'static str {
     }
 }
 
-/// `teams-plugin tab che-do-xem-luu [nguon]`: `thao_tac` is `ds`, `luu`, `doi_ten` or `xoa`.
+/// `teams-plugin tab che-do-xem-luu [nguon]`: `thao_tac` is `ds`, `luu`, `ghi_de`, `doi_ten`, `xoa`, `mac_dinh` or `bo_mac_dinh`.
 pub fn luu(args: &[&str]) -> Result<Value, String> {
     let stdin = doc_stdin()?;
     let inputs = lay_inputs(&stdin);
@@ -493,6 +527,17 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
             so.ghi(&thu_muc)?;
             format!("Đã lưu chế độ xem `{}`.", ten.trim())
         }
+        "ghi_de" => {
+            let so_tk = SoTaiKhoan::doc(&thu_muc)?;
+            let tk = chon_tai_khoan_tab(&so_tk, "", None)?;
+            let (gc, rt) = mo_client(tk)?;
+            let mo_ta = rt
+                .block_on(bieu_mau_tai(&gc, nguon, &thu_muc, SystemTime::now()))
+                .map_err(|e| e.msg())?;
+            so.ghi_de(&nguon.list_id, ten, &stdin["truy_van"], &mo_ta.cot)?;
+            so.ghi(&thu_muc)?;
+            format!("Đã lưu bộ lọc cho `{}`.", ten.trim())
+        }
         "doi_ten" => {
             let moi = stdin["ten_moi"].as_str().unwrap_or("");
             so.doi_ten(&nguon.list_id, ten, moi)?;
@@ -504,7 +549,21 @@ pub fn luu(args: &[&str]) -> Result<Value, String> {
             so.ghi(&thu_muc)?;
             format!("Đã xóa chế độ xem `{ten}`.")
         }
-        t => return Err(format!("Thao tác `{t}` không có (ds, luu, doi_ten, xoa)")),
+        "mac_dinh" => {
+            so.set_mac_dinh(&nguon.list_id, ten)?;
+            so.ghi(&thu_muc)?;
+            format!("Đã đặt `{}` làm mặc định.", ten.trim())
+        }
+        "bo_mac_dinh" => {
+            so.bo_mac_dinh(&nguon.list_id);
+            so.ghi(&thu_muc)?;
+            "Đã bỏ mặc định, quay về ALL.".to_string()
+        }
+        t => {
+            return Err(format!(
+                "Thao tác `{t}` không có (ds, luu, ghi_de, doi_ten, xoa, mac_dinh, bo_mac_dinh)"
+            ));
+        }
     };
     Ok(json!({
         "view": "che_do_xem_ds",
