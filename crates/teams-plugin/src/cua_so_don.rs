@@ -330,7 +330,18 @@ async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<
     let toi = gc.tai_khoan().id.clone();
     let mut chuoi = Vec::new();
     for (cot, h) in chuoi_cua_don(gc, n, don).await? {
-        let tin = gc.tai_chuoi_cua(n, &h).await.map_err(|e| e.msg())?;
+        let tin = match gc.tai_chuoi_cua(n, &h).await {
+            Ok(t) => t,
+            // One thread that Graph cannot return must not hide the other thread of the order.
+            Err(e) if e.msg().starts_with("Graph 404") => {
+                chuoi.push(json!({
+                    "id": h.conv_id, "kenh": h.channel_id, "cot": cot, "tin": [],
+                    "loi": "Không đọc được chuỗi này (Graph 404: tin hoặc kênh không còn, hoặc tài khoản đang dùng không thuộc kênh)."
+                }));
+                continue;
+            }
+            Err(e) => return Err(e.msg()),
+        };
         let anh = tai_anh_cuc_bo(gc, n, thu_muc, don, &tin).await;
         let tin: Vec<Value> = tin
             .iter()
