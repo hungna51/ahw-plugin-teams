@@ -267,6 +267,7 @@ fn i_hd_10_levels_in_the_manifest() {
             "teams_doc_chuoi",
             "teams_doc_don",
             "teams_liet_ke_don",
+            "teams_liet_ke_kenh",
             "teams_liet_ke_tep",
             "teams_tai_tep"
         ]
