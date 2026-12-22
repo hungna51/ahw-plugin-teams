@@ -423,13 +423,12 @@ pub async fn doi_token(
         if !ma.is_success() {
             let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
             ghi_ly_do_dang_nhap(id, ma.as_u16(), &loi);
-            if loi["error"].as_str() == Some("invalid_grant") {
-                if let Ok(Some(nay)) = kho.doc(id) {
-                    if nay != refresh {
-                        refresh = nay;
-                        continue;
-                    }
-                }
+            if loi["error"].as_str() == Some("invalid_grant")
+                && let Ok(Some(nay)) = kho.doc(id)
+                && nay != refresh
+            {
+                refresh = nay;
+                continue;
             }
             return Err(match loi["error"].as_str() {
                 Some("invalid_grant" | "interaction_required") => LoiToken::CanDangNhapLai,
