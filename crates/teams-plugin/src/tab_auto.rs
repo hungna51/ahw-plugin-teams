@@ -778,11 +778,9 @@ fn chay_tin_moi(
                                 urlencoding::encode(dst_cid),
                                 urlencoding::encode(&parent_id)
                             );
-                            rt.block_on(
-                                gc.gui(
-                                    YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI),
-                                ),
-                            )
+                            rt.block_on(gc.gui(
+                                YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI),
+                            ))
                             .map_err(|e| e.msg())?;
                         } else {
                             let web_url = if subject.is_empty() {
@@ -927,10 +925,15 @@ mod tests {
         assert!(content.contains("PDFを"));
         assert!(
             content.find("Trao đổi chuyển tiếp từ").unwrap()
-                < content.find("<attachment id=\"card-1\"></attachment>").unwrap()
+                < content
+                    .find("<attachment id=\"card-1\"></attachment>")
+                    .unwrap()
         );
         let att = &card["attachments"][0];
-        assert_eq!(att["contentType"], "application/vnd.microsoft.card.adaptive");
+        assert_eq!(
+            att["contentType"],
+            "application/vnd.microsoft.card.adaptive"
+        );
         let card_json: Value = serde_json::from_str(att["content"].as_str().unwrap()).unwrap();
         assert_eq!(card_json["body"][0]["text"], "📋 Về: 132378");
         assert_eq!(card_json["actions"][0]["title"], "Mở đơn 132378");
