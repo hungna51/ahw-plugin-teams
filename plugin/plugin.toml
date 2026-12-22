@@ -125,6 +125,13 @@ command = ["teams-plugin.exe", "tool", "liet-ke-don"]
 input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, toi_da = { type = "integer", description = "Số đơn tối đa" }, loc = { type = "object", description = "Mỗi vai một danh sách giá trị chấp nhận", properties = { trang_thai = { type = "array", items = { type = "string" } }, nguoi_lam = { type = "array", items = { type = "string" } }, nguoi_check = { type = "array", items = { type = "string" } }, do_kho = { type = "array", items = { type = "string" } } } } } }
 
 [[tool]]
+name = "teams_liet_ke_kenh"
+description = "Liệt kê các kênh của nhóm chứa nguồn đơn: id, tên, và kênh nguồn (nơi gửi tin làm việc của đơn). Tin làm việc chỉ được gửi vào kênh nguồn."
+level = "read"
+command = ["teams-plugin.exe", "tool", "liet-ke-kenh"]
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" } } }
+
+[[tool]]
 name = "teams_doc_don"
 description = "Đọc một đơn: các vai cột và mọi cột của đơn."
 level = "read"

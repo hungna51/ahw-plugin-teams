@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 use teams_graph::cau_hinh::CauHinh;
-use teams_graph::chat::{doc_hoi_thoai, doc_tin, moc_ms};
+use teams_graph::chat::{chuoi_cua_kenh, doc_tin, moc_ms};
 use teams_graph::delta::doc_delta;
 use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use teams_graph::loc::BoLoc;
@@ -648,7 +648,7 @@ impl Nghe {
         let rt = std::sync::Arc::clone(&self.rt);
         let gc = self.khach(&nhan)?;
         let d = rt.block_on(gc.tai_mot_don(&n, &don))?.1;
-        let h = doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next();
+        let h = chuoi_cua_kenh(&d.hoi_thoai_meta, &n.kenh_id);
         let h =
             h.ok_or_else(|| LoiTeams::from(format!("Đơn `{}` chưa có chuỗi tin nhắn", d.title)))?;
         Ok(JobDo {

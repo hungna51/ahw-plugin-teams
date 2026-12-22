@@ -9,6 +9,13 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
+/// The thread of an order that lives in channel `kenh_id` (the source channel). Orders may also carry
+/// threads of other channels (customer order notices, another team); a working message goes only
+/// to the source channel's thread, never to those.
+pub fn chuoi_cua_kenh(meta: &str, kenh_id: &str) -> Option<HoiThoai> {
+    doc_hoi_thoai(meta).into_iter().find(|h| h.channel_id == kenh_id)
+}
+
 pub fn doc_hoi_thoai(meta: &str) -> Vec<HoiThoai> {
     if meta.trim().is_empty() {
         return Vec::new();

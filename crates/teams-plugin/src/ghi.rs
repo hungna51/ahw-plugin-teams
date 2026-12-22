@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 use teams_graph::bieu_mau::quen_bieu_mau;
 use teams_graph::chat::{
-    body_mo_dau, body_mo_dau_the, body_tin_kem_tep, body_tra_loi, doc_hoi_thoai, gan_mentions,
+    body_mo_dau, body_mo_dau_the, body_tin_kem_tep, body_tra_loi, chuoi_cua_kenh, gan_mentions,
     html_mo_dau, tag_html, tao_dinh_kem_the_adaptive, ten_tep_khong_trung, them_hoi_thoai,
     thu_muc_tep_don,
 };
@@ -355,7 +355,7 @@ pub async fn gui_tin_vao(
     // The order window lists the threads itself (by its setting): no second guess here.
     let chuoi_cu = chuoi.or_else(|| {
         (!ts.contains_key("_cua_so"))
-            .then(|| doc_hoi_thoai(&d.hoi_thoai_meta).into_iter().next())
+            .then(|| chuoi_cua_kenh(&d.hoi_thoai_meta, &n.kenh_id))
             .flatten()
     });
     let kenh = chuoi_cu

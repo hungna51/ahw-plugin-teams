@@ -121,8 +121,9 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 8] = [
+    const CO: [&str; 9] = [
         "liet-ke-don",
+        "liet-ke-kenh",
         "doc-don",
         "liet-ke-tep",
         "tai-tep",
@@ -154,7 +155,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         _ => BoLoc::default(),
     };
     nguon.kiem_bo_loc(&loc)?;
-    let don = if ten == "liet-ke-don" {
+    let don = if ten == "liet-ke-don" || ten == "liet-ke-kenh" {
         String::new()
     } else {
         can(ts, "don")?
@@ -233,18 +234,29 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                 }
                 Ok(json!({ "tep": da_luu, "_cong_tep": "tep" }))
             }
+            "liet-ke-kenh" => {
+                let ds = gc.kenh_cua_nhom(&nguon.nhom_id).await?;
+                let kenh: Vec<Value> = ds
+                    .iter()
+                    .map(|(id, ten)| json!({ "id": id, "ten": ten, "la_kenh_nguon": *id == nguon.kenh_id }))
+                    .collect();
+                Ok(json!({ "kenh": kenh }))
+            }
             "sua-don" => crate::ghi::sua_don(&gc, nguon, &don, ts).await,
             "dinh-tep" => crate::ghi::dinh_tep(&gc, nguon, &don, ts).await,
             "gui-tin" => crate::ghi::gui_tin(&gc, nguon, &don, ts).await,
             _ => {
                 let d = gc.tai_mot_don(nguon, &don).await?.1;
-                let tin: Vec<Value> = gc
-                    .tai_chuoi(nguon, &d)
-                    .await?
-                    .iter()
-                    .map(tin_json)
-                    .collect();
-                Ok(json!({ "tin": tin }))
+                match gc.tai_chuoi(nguon, &d).await {
+                    Ok(ds) => Ok(json!({ "tin": ds.iter().map(tin_json).collect::<Vec<Value>>() })),
+                    // The thread is named on the order but Graph cannot return it: the message or
+                    // channel is gone, or the account is not in that channel. Say so, do not fail the job.
+                    Err(e) if e.msg().starts_with("Graph 404") => Ok(json!({
+                        "tin": [],
+                        "canh_bao": "Không đọc được chuỗi tin nhắn của đơn (Graph 404: tin hoặc kênh không còn, hoặc tài khoản đang dùng không thuộc kênh). Coi như chưa có tin; không phải lỗi của đơn."
+                    })),
+                    Err(e) => Err(e),
+                }
             }
         }
     })
@@ -253,7 +265,16 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         teams_graph::models::LoiTeams::CanDangNhapLai(_) if che == Che::Khoi => {
             format!("{DO}auth:{}\n{}", gc.tai_khoan().id, e.msg())
         }
-        e => e.msg(),
+        e => {
+            let m = e.msg();
+            // `don` is the id of the item on Lists, not the order code; a code gives itemNotFound.
+            if m.contains("itemNotFound") && ten != "liet-ke-don" {
+                return format!(
+                    "Không có đơn có id `{don}` trên Lists. `don` là id của mục (cột `id` của liet-ke-don), không phải mã đơn; tìm id bằng liet-ke-don rồi gọi lại. ({m})"
+                );
+            }
+            m
+        }
     })
 }
 

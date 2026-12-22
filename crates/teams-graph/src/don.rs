@@ -1,6 +1,6 @@
 //! Reading orders, their attachments and their thread, for one source.
 
-use crate::chat::{doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
+use crate::chat::{chuoi_cua_kenh, doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
 use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use crate::models::{CotList, DonTeams, HoiThoai, LoiTeams, TepDinhKem, ThoList, TinNhan};
 use crate::nguon::Nguon;
@@ -379,9 +379,8 @@ impl GraphClient {
     // shortcut: the thread is found only through the order's conversation column, in the
     // source's team. Add the search and channel-scan fallbacks when an order lacks the column.
     pub async fn tai_chuoi(&self, n: &Nguon, don: &DonTeams) -> Result<Vec<TinNhan>, LoiTeams> {
-        let h = doc_hoi_thoai(&don.hoi_thoai_meta)
-            .into_iter()
-            .next()
+        let h = chuoi_cua_kenh(&don.hoi_thoai_meta, &n.kenh_id)
+            .or_else(|| doc_hoi_thoai(&don.hoi_thoai_meta).into_iter().next())
             .ok_or_else(|| loi(format!("Đơn `{}` chưa có chuỗi tin nhắn", don.title)))?;
         self.tai_chuoi_cua(n, &h).await
     }
