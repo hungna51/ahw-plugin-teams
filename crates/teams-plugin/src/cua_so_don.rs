@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 use teams_graph::bieu_mau::{bieu_mau_cua_list, co_quyen_sua, quen_bieu_mau};
 use teams_graph::chat::doc_hoi_thoai;
-use teams_graph::graph_client::{GraphClient, YeuCau};
+use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use teams_graph::models::{HoiThoai, TinNhan};
 use teams_graph::nguon::{Nguon, SoNguon};
 use teams_graph::parse_graph::{bo_dau, html_decode};
@@ -326,16 +326,78 @@ async fn tep_mo(gc: &GraphClient, n: &Nguon, don: &str, duong: &str, thu_muc: &P
     )
 }
 
+async fn ten_va_vung_kenh(gc: &GraphClient, n: &Nguon, h: &HoiThoai) -> (String, String) {
+    let mut ten = String::new();
+    let mut ten_nhom = String::new();
+    if let Ok(team_id) = gc.nhom_cua_kenh(n, &h.channel_id).await {
+        let ch_url = format!(
+            "/teams/{}/channels/{}?$select=displayName",
+            urlencoding::encode(&team_id),
+            urlencoding::encode(&h.channel_id)
+        );
+        if let Ok(js) = gc
+            .get_json(YeuCau::get(&ch_url).scope(SCOPE_CHAT_DOC))
+            .await
+            && let Ok(v) = serde_json::from_str::<Value>(&js)
+            && let Some(d) = v["displayName"].as_str()
+        {
+            ten = d.to_owned();
+        }
+        let tm_url = format!(
+            "/teams/{}?$select=displayName",
+            urlencoding::encode(&team_id)
+        );
+        if let Ok(js) = gc
+            .get_json(YeuCau::get(&tm_url).scope(SCOPE_CHAT_DOC))
+            .await
+            && let Ok(v) = serde_json::from_str::<Value>(&js)
+            && let Some(d) = v["displayName"].as_str()
+        {
+            ten_nhom = d.to_owned();
+        }
+    }
+    let up = ten.to_ascii_uppercase();
+    let nhom_up = ten_nhom.to_ascii_uppercase();
+    // Both teams can have a channel containing "注文書" (e.g. `OHTA-受注 / 注文書` vs `OFT / 注文書 - 新規`).
+    let vung = if ten_nhom.contains("受注")
+        || ten.contains("受注")
+        || up.ends_with("-JP")
+        || up == "JP"
+        || (ten.trim() == "注文書" && !nhom_up.contains("OFT"))
+    {
+        "JP"
+    } else if nhom_up.contains("OFT")
+        || ten.contains("新規")
+        || up.ends_with("-VN")
+        || up == "VN"
+        || (!n.kenh_id.is_empty() && h.channel_id == n.kenh_id)
+    {
+        "VN"
+    } else if !h.channel_id.is_empty() && !n.kenh_id.is_empty() {
+        "JP"
+    } else {
+        ""
+    };
+    let hien_thi = match (ten_nhom.is_empty(), ten.is_empty()) {
+        (false, false) => format!("{ten_nhom} / {ten}"),
+        (true, false) => ten,
+        (false, true) => ten_nhom,
+        (true, true) => String::new(),
+    };
+    (hien_thi, vung.to_owned())
+}
+
 async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<Value> {
     let toi = gc.tai_khoan().id.clone();
     let mut chuoi = Vec::new();
     for (cot, h) in chuoi_cua_don(gc, n, don).await? {
+        let (ten_kenh, vung) = ten_va_vung_kenh(gc, n, &h).await;
         let tin = match gc.tai_chuoi_cua(n, &h).await {
             Ok(t) => t,
             // One thread that Graph cannot return must not hide the other thread of the order.
             Err(e) if e.msg().starts_with("Graph 404") => {
                 chuoi.push(json!({
-                    "id": h.conv_id, "kenh": h.channel_id, "cot": cot, "tin": [],
+                    "id": h.conv_id, "kenh": h.channel_id, "ten_kenh": ten_kenh, "vung": vung, "cot": cot, "tin": [],
                     "loi": "Không đọc được chuỗi này (Graph 404: tin hoặc kênh không còn, hoặc tài khoản đang dùng không thuộc kênh)."
                 }));
                 continue;
@@ -348,7 +410,7 @@ async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<
             .enumerate()
             .map(|(i, t)| json_tin(t, &toi, anh.get(i).cloned().unwrap_or_default()))
             .collect();
-        chuoi.push(json!({ "id": h.conv_id, "kenh": h.channel_id, "cot": cot, "tin": tin }));
+        chuoi.push(json!({ "id": h.conv_id, "kenh": h.channel_id, "ten_kenh": ten_kenh, "vung": vung, "cot": cot, "tin": tin }));
     }
     Ok(json!({
         "lenh": "chat-doc",
@@ -358,20 +420,68 @@ async fn chat_doc(gc: &GraphClient, n: &Nguon, don: &str, thu_muc: &Path) -> Kq<
     }))
 }
 
+/// Finds the JP order channel (`OHTA-受注 / 注文書`, excluding the source VN channel `n.kenh_id`).
+async fn tim_kenh_jp(gc: &GraphClient, n: &Nguon) -> Kq<(String, String)> {
+    let teams = gc.nhom_cua_toi().await.map_err(|e| e.msg())?;
+    let mut fallback = None;
+    for (tid, tname) in teams {
+        let chs = gc.kenh_cua_nhom(&tid).await.unwrap_or_default();
+        for (cid, cname) in chs {
+            if !n.kenh_id.is_empty() && cid == n.kenh_id {
+                continue;
+            }
+            let up = cname.to_ascii_uppercase();
+            let tup = tname.to_ascii_uppercase();
+            if (tname.contains("受注") || cname.contains("受注"))
+                && (cname.trim() == "注文書" || cname.contains("受注"))
+            {
+                return Ok((tid, cid));
+            }
+            if fallback.is_none()
+                && ((cname.trim() == "注文書" && !tup.contains("OFT"))
+                    || up.ends_with("-JP")
+                    || up == "JP")
+            {
+                fallback = Some((tid.clone(), cid));
+            }
+        }
+    }
+    fallback.ok_or_else(|| {
+        "Không tìm thấy kênh JP (OHTA-受注 / 注文書) để tạo cuộc hội thoại mới.".to_owned()
+    })
+}
+
 async fn chat_gui(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Value>) -> Kq<Value> {
     let (h, cot_dau) = chuoi_va_cot(gc, n, don).await?;
-    let chon = match (chu(o, "chuoi"), h.is_empty()) {
-        ("", true) => None,
+    // Explicit `vung` with empty `chuoi` means the UI is creating a new thread in that channel.
+    // Omitting both `chuoi` and `vung` keeps the legacy behavior (picking the order's existing thread).
+    let chon = match (chu(o, "chuoi"), chu(o, "vung"), h.is_empty()) {
+        ("", "", false) => Some(chon_chuoi(&h, o)?.1.clone()),
+        ("", _, _) => None,
         _ => Some(chon_chuoi(&h, o)?.1.clone()),
     };
     let mut ts = o.clone();
     ts.remove("chuoi");
-    // The window lists the threads itself; a new thread goes to the first configured column.
+    let vung = ts
+        .remove("vung")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    // The window lists the threads itself. Only pass `cot_chuoi_moi` for the very first thread
+    // so adding a second thread appends to the order's existing conversation metadata.
     ts.insert("_cua_so".into(), json!(true));
-    if let Some(c) = cot_dau {
+    if chon.is_none()
+        && h.is_empty()
+        && let Some(c) = cot_dau
+    {
         ts.insert("cot_chuoi_moi".into(), json!(c));
     }
-    let ra = crate::ghi::gui_tin_vao(gc, n, don, &ts, chon)
+    let mut target = n.clone();
+    if chon.is_none() && vung.eq_ignore_ascii_case("JP") {
+        let (jp_tid, jp_cid) = tim_kenh_jp(gc, n).await?;
+        target.nhom_id = jp_tid;
+        target.kenh_id = jp_cid;
+    }
+    let ra = crate::ghi::gui_tin_vao(gc, &target, don, &ts, chon)
         .await
         .map_err(|e| e.msg())?;
     Ok(
