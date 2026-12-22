@@ -28,7 +28,11 @@ pub fn kho_token() -> Box<dyn TokenStore> {
     Box::new(KhoKeyring)
 }
 
-/// Windows Credential Manager: entry `<id>.n` holds the piece count, `<id>.0..` the pieces.
+/// Windows Credential Manager. Entry `<id>.n` holds `<version>:<piece count>` (a bare number is the
+/// older layout), the pieces are `<id>.v<version>.<i>`. A write puts the pieces of a NEW version first
+/// and switches `<id>.n` last, so a process reading while another writes sees the old token or the
+/// new one, never half of each (a mixed token made Microsoft answer `invalid_grant` and the account
+/// ask to sign in again with a refresh token that was fine).
 pub struct KhoKeyring;
 
 impl KhoKeyring {
@@ -36,14 +40,17 @@ impl KhoKeyring {
         keyring::Entry::new(SERVICE, &format!("{id}.{hau_to}")).map_err(|e| e.to_string())
     }
 
-    fn so_manh(id: &str) -> Result<usize, String> {
+    /// `(version, piece count)`; version is empty for the older layout. `None`: no token stored.
+    fn doc_n(id: &str) -> Result<Option<(String, usize)>, String> {
         match Self::muc(id, "n")?.get_password() {
-            Ok(n) => n
-                .parse()
-                .map_err(|_| format!("credential `{id}.n` is not a number")),
-            Err(keyring::Error::NoEntry) => Ok(0),
+            Ok(n) => phan_n(&n).map(Some).ok_or_else(|| format!("credential `{id}.n` is not valid")),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn ten_manh(ban: &str, i: usize) -> String {
+        if ban.is_empty() { i.to_string() } else { format!("v{ban}.{i}") }
     }
 
     fn xoa_muc(id: &str, hau_to: &str) -> Result<(), String> {
@@ -52,41 +59,76 @@ impl KhoKeyring {
             Err(e) => Err(e.to_string()),
         }
     }
+
+    fn xoa_ban(id: &str, ban: &str, n: usize) {
+        for i in 0..n {
+            let _ = Self::xoa_muc(id, &Self::ten_manh(ban, i));
+        }
+    }
+}
+
+/// `"<version>:<count>"` or the older `"<count>"`.
+fn phan_n(s: &str) -> Option<(String, usize)> {
+    match s.split_once(':') {
+        Some((ban, n)) => Some((ban.to_string(), n.parse().ok()?)),
+        None => Some((String::new(), s.parse().ok()?)),
+    }
 }
 
 impl TokenStore for KhoKeyring {
     fn doc(&self, id: &str) -> Result<Option<String>, String> {
-        let n = Self::so_manh(id)?;
-        let mut token = String::new();
-        for i in 0..n {
-            token += &Self::muc(id, &i.to_string())?
-                .get_password()
-                .map_err(|e| e.to_string())?;
+        // A writer may delete the version we are reading right after switching to a new one:
+        // read `<id>.n` again and read the pieces of the version it names now.
+        for lan in 0..5 {
+            let Some((ban, n)) = Self::doc_n(id)? else { return Ok(None) };
+            let mut token = String::new();
+            let mut doi_ban = false;
+            for i in 0..n {
+                match Self::muc(id, &Self::ten_manh(&ban, i))?.get_password() {
+                    Ok(m) => token += &m,
+                    Err(keyring::Error::NoEntry) => {
+                        doi_ban = true;
+                        break;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            if !doi_ban {
+                return Ok((n > 0).then_some(token));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40 * (lan + 1)));
         }
-        Ok((n > 0).then_some(token))
+        Err(format!("không đọc được token của `{id}`: nó bị đổi liên tục"))
     }
 
     fn ghi(&self, id: &str, token: &str) -> Result<(), String> {
-        let cu = Self::so_manh(id)?;
+        let cu = Self::doc_n(id)?;
+        let ban = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos().to_string())
+            .unwrap_or_else(|_| "0".into());
         let ky_tu: Vec<char> = token.chars().collect();
         let manh: Vec<String> = ky_tu.chunks(MANH).map(|m| m.iter().collect()).collect();
         for (i, m) in manh.iter().enumerate() {
-            Self::muc(id, &i.to_string())?
+            Self::muc(id, &Self::ten_manh(&ban, i))?
                 .set_password(m)
                 .map_err(|e| e.to_string())?;
         }
+        // The switch: one entry, written last.
         Self::muc(id, "n")?
-            .set_password(&manh.len().to_string())
+            .set_password(&format!("{ban}:{}", manh.len()))
             .map_err(|e| e.to_string())?;
-        for i in manh.len()..cu {
-            Self::xoa_muc(id, &i.to_string())?;
+        if let Some((ban_cu, n_cu)) = cu {
+            Self::xoa_ban(id, &ban_cu, n_cu);
         }
         Ok(())
     }
 
     fn xoa(&self, id: &str) -> Result<(), String> {
-        for i in 0..Self::so_manh(id)? {
-            Self::xoa_muc(id, &i.to_string())?;
+        if let Some((ban, n)) = Self::doc_n(id)? {
+            for i in 0..n {
+                Self::xoa_muc(id, &Self::ten_manh(&ban, i))?;
+            }
         }
         Self::xoa_muc(id, "n")
     }
@@ -299,6 +341,27 @@ pub struct TokenMoi {
     pub scope: String,
 }
 
+/// Appends why Microsoft refused a refresh to `%LOCALAPPDATA%\ahw-plugin-teams\dang-nhap-loi.log`:
+/// "ask to sign in again" alone does not say whether the password changed, a policy forces a new
+/// sign-in, or the token expired (the AADSTS code in the description tells). An error answer holds
+/// no token. Best effort: a failure to write is ignored.
+fn ghi_ly_do_dang_nhap(id: &str, ma: u16, loi: &serde_json::Value) {
+    use std::io::Write;
+    let Some(goc) = std::env::var_os("LOCALAPPDATA") else { return };
+    let dir = std::path::Path::new(&goc).join("ahw-plugin-teams");
+    let mo_ta: String = loi["error_description"].as_str().unwrap_or_default().chars().take(400).collect();
+    let dong = format!(
+        "{} | tai_khoan={id} | http={ma} | error={} | codes={} | {}\n",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        loi["error"].as_str().unwrap_or_default(),
+        loi["error_codes"],
+        mo_ta.replace(['\r', '\n'], " ")
+    );
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("dang-nhap-loi.log")) {
+        let _ = f.write_all(dong.as_bytes());
+    }
+}
+
 /// Trades the stored refresh token for an access token and stores the new refresh token.
 /// Microsoft keeps the old refresh token valid, so processes racing here do not break each other.
 pub async fn doi_token(
@@ -308,35 +371,50 @@ pub async fn doi_token(
     kho: &dyn TokenStore,
     id: &str,
 ) -> Result<TokenMoi, LoiToken> {
-    let refresh = kho
+    // A refusal (`invalid_grant`) may only mean another process just replaced the refresh token
+    // we were holding: look at the store again and try once more with what is there now.
+    let mut refresh = kho
         .doc(id)
         .map_err(LoiToken::Khac)?
         .ok_or(LoiToken::CanDangNhapLai)?;
     let url = format!("{}/{}/oauth2/v2.0/token", ung_dung.goc, ung_dung.tenant_id);
-    let form = [
-        ("grant_type", "refresh_token"),
-        ("client_id", ung_dung.client_id),
-        ("refresh_token", refresh.as_str()),
-        ("scope", scope),
-    ];
-    let tra = http
-        .post(url)
-        .form(&form)
-        .send()
-        .await
-        .map_err(|e| LoiToken::Khac(e.to_string()))?;
-    let ma = tra.status();
-    let than = tra
-        .text()
-        .await
-        .map_err(|e| LoiToken::Khac(e.to_string()))?;
-    if !ma.is_success() {
-        let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
-        return Err(match loi["error"].as_str() {
-            Some("invalid_grant" | "interaction_required") => LoiToken::CanDangNhapLai,
-            _ => LoiToken::Khac(doc_loi_graph(&than, ma.as_str())),
-        });
-    }
+    let (ma, than) = loop {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("client_id", ung_dung.client_id),
+            ("refresh_token", refresh.as_str()),
+            ("scope", scope),
+        ];
+        let tra = http
+            .post(&url)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| LoiToken::Khac(e.to_string()))?;
+        let ma = tra.status();
+        let than = tra
+            .text()
+            .await
+            .map_err(|e| LoiToken::Khac(e.to_string()))?;
+        if !ma.is_success() {
+            let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
+            ghi_ly_do_dang_nhap(id, ma.as_u16(), &loi);
+            if loi["error"].as_str() == Some("invalid_grant") {
+                if let Ok(Some(nay)) = kho.doc(id) {
+                    if nay != refresh {
+                        refresh = nay;
+                        continue;
+                    }
+                }
+            }
+            return Err(match loi["error"].as_str() {
+                Some("invalid_grant" | "interaction_required") => LoiToken::CanDangNhapLai,
+                _ => LoiToken::Khac(doc_loi_graph(&than, ma.as_str())),
+            });
+        }
+        break (ma, than);
+    };
+    let _ = ma;
     let (access, moi, het_sau) = doc_token(&than);
     if access.is_empty() {
         return Err(LoiToken::Khac(
@@ -351,4 +429,17 @@ pub async fn doi_token(
         het_sau,
         scope: doc_scope_token(&than),
     })
+}
+
+#[cfg(test)]
+mod tests_manh {
+    use super::phan_n;
+
+    #[test]
+    fn n_entry_reads_the_new_and_the_older_layout() {
+        assert_eq!(phan_n("1797854315939:3"), Some(("1797854315939".to_string(), 3)));
+        assert_eq!(phan_n("2"), Some((String::new(), 2)));
+        assert_eq!(phan_n("abc"), None);
+        assert_eq!(phan_n("12:x"), None);
+    }
 }

@@ -276,7 +276,7 @@ fn i_hd_10_levels_in_the_manifest() {
         muc("irreversible"),
         ["teams_dinh_tep", "teams_gui_tin", "teams_sua_don"]
     );
-    assert_eq!(toml["tool"].as_array().unwrap().len(), 8);
+    assert_eq!(toml["tool"].as_array().unwrap().len(), 9);
 }
 
 #[test]
