@@ -11,9 +11,10 @@ use teams_graph::auto_rule::{
 };
 use teams_graph::bieu_mau::bieu_mau_tai;
 use teams_graph::bieu_thuc::bay_gio_may;
-use teams_graph::chat::html_tra_loi;
+use teams_graph::chat::{html_mo_dau, html_tra_loi, tao_dinh_kem_the_adaptive};
 use teams_graph::che_do_xem::o_chu as o_chu_sp;
 use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, SCOPE_CHAT_GUI, YeuCau};
+use teams_graph::models::LoiTeams;
 use teams_graph::nguon::SoNguon;
 use teams_graph::song_song::chay_song_song;
 use teams_graph::tai_khoan::{SoTaiKhoan, thu_muc_du_lieu};
@@ -313,6 +314,138 @@ fn chay_mot(
 }
 
 const FWD_MARK: &str = "[Chuyển tiếp từ ";
+const FWD_HEADER_PREFIX: &str = "Trao đổi chuyển tiếp từ ";
+
+fn nen_thu_dang_link(e: &LoiTeams) -> bool {
+    [
+        "Graph 400",
+        "Graph 403",
+        "Graph 422",
+        "Graph 500",
+        "Graph 502",
+    ]
+    .iter()
+    .any(|p| e.msg().starts_with(p))
+}
+
+fn thoat_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Resolves the SharePoint DispForm URL for an order code (live query first, local cache fallback).
+fn tim_url_don_theo_ma(
+    gc: &GraphClient,
+    rt: &tokio::runtime::Runtime,
+    nguon: &teams_graph::nguon::Nguon,
+    so_tk: &SoTaiKhoan,
+    thu_muc: &std::path::Path,
+    ma_don: &str,
+) -> String {
+    let ma = ma_don.trim();
+    if ma.is_empty() || nguon.list_url.trim().is_empty() {
+        return String::new();
+    }
+    let xml = format!(
+        "<View><Query><Where><Eq><FieldRef Name='Title'/><Value Type='Text'>{}</Value></Eq></Where></Query><ViewFields><FieldRef Name='ID'/><FieldRef Name='Title'/></ViewFields><RowLimit>1</RowLimit></View>",
+        thoat_xml(ma)
+    );
+    if let Ok(trang) = rt.block_on(gc.doc_trang_xem(nguon, &xml, ""))
+        && let Some(r) = trang.dong.first()
+    {
+        let id = o_chu_sp(&r["ID"]);
+        if !id.is_empty() {
+            return format!(
+                "{}/DispForm.aspx?ID={id}",
+                nguon.list_url.trim_end_matches('/')
+            );
+        }
+    }
+    if teams_graph::kho::co_tep(thu_muc) {
+        let label = so_tk
+            .mac_dinh_workflow
+            .as_deref()
+            .or_else(|| so_tk.tai_khoan.first().map(|t| t.nhan.as_str()));
+        if let Some(nhan) = label
+            && let Ok(mut kho) =
+                teams_graph::kho::Kho::mo(thu_muc, &nguon.list_id, &nguon.ten, nhan, &nguon.vai)
+            && let Ok(kq) = kho.tim(ma, &[], 5)
+        {
+            for id in kq.ids {
+                if let Ok(Some(bg)) = kho.lay(id)
+                    && bg.ma.eq_ignore_ascii_case(ma)
+                {
+                    return format!(
+                        "{}/DispForm.aspx?ID={id}",
+                        nguon.list_url.trim_end_matches('/')
+                    );
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Builds the opening message payload when forwarding starts a new thread:
+/// header line + Adaptive Card shortcut (matching OHTA Teams) + forwarded message body.
+fn tao_payload_chuyen_tiep_moi(
+    kenh_nguon: &str,
+    head: &str,
+    text: &str,
+    subject: &str,
+    web_url: &str,
+    id_the: &str,
+) -> (Value, Value) {
+    let intro_html = format!(
+        "<p><b>{}{}</b></p>",
+        FWD_HEADER_PREFIX,
+        html_tra_loi(kenh_nguon.trim())
+    );
+    let msg_html = format!(
+        "<p><b>{}</b></p><p>{}</p>",
+        html_tra_loi(head),
+        html_tra_loi(text)
+    );
+    let card_payload = if !subject.is_empty() {
+        let dk = tao_dinh_kem_the_adaptive(subject, web_url, id_the);
+        json!({
+            "subject": subject,
+            "body": {
+                "contentType": "html",
+                "content": format!("{intro_html}<attachment id=\"{id_the}\"></attachment>{msg_html}"),
+            },
+            "attachments": [dk],
+        })
+    } else {
+        json!({
+            "body": {
+                "contentType": "html",
+                "content": format!("{intro_html}{msg_html}"),
+            }
+        })
+    };
+    let fallback_payload = if !subject.is_empty() {
+        let dau = html_mo_dau(
+            subject,
+            web_url,
+            text,
+            Some(&format!("{intro_html}{msg_html}")),
+        );
+        json!({
+            "subject": subject,
+            "body": {
+                "contentType": "html",
+                "content": dau,
+            }
+        })
+    } else {
+        card_payload.clone()
+    };
+    (card_payload, fallback_payload)
+}
 
 type TeamChs = (String, String, Vec<(String, String)>);
 
@@ -441,7 +574,9 @@ pub(crate) fn ma_chu_de_tu_tin(m: &Value) -> String {
 }
 
 fn co_dau_chuyen_tiep(text: &str, kenh_nguon: &str) -> bool {
-    text.contains(FWD_MARK) || text.starts_with(&format!("[{}]", kenh_nguon.trim()))
+    text.contains(FWD_MARK)
+        || text.contains(FWD_HEADER_PREFIX)
+        || text.starts_with(&format!("[{}]", kenh_nguon.trim()))
 }
 
 #[allow(clippy::type_complexity)]
@@ -591,6 +726,7 @@ fn chay_tin_moi(
     let mut du_kien = Vec::new();
     let mut tb_app = Vec::new();
     let mut wf_goi = Vec::new();
+    let mut url_cache: BTreeMap<String, String> = BTreeMap::new();
     let mut so_tin = 0usize;
     let first_run = da_xu_ly.is_empty();
     let luc = luc_hien_tai();
@@ -625,37 +761,79 @@ fn chay_tin_moi(
                     if !dry_run {
                         let (dst_tid, dst_cid) = &dst_map[kenh_dich];
                         let head = format!("[{}] {sender} · {luc}", kenh_nguon.trim());
-                        let mut payload = json!({
-                            "body": {
-                                "contentType": "html",
-                                "content": format!(
-                                    "<p><b>{}</b></p><p>{}</p>",
-                                    html_tra_loi(&head),
-                                    html_tra_loi(&text)
-                                ),
-                            }
-                        });
-                        let purl = if let Some(parent_id) = reply_to {
-                            format!(
+                        if let Some(parent_id) = reply_to {
+                            let payload = json!({
+                                "body": {
+                                    "contentType": "html",
+                                    "content": format!(
+                                        "<p><b>{}</b></p><p>{}</p>",
+                                        html_tra_loi(&head),
+                                        html_tra_loi(&text)
+                                    ),
+                                }
+                            });
+                            let purl = format!(
                                 "/teams/{}/channels/{}/messages/{}/replies",
                                 urlencoding::encode(dst_tid),
                                 urlencoding::encode(dst_cid),
                                 urlencoding::encode(&parent_id)
+                            );
+                            rt.block_on(
+                                gc.gui(
+                                    YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI),
+                                ),
                             )
+                            .map_err(|e| e.msg())?;
                         } else {
-                            if !subject.is_empty() {
-                                payload["subject"] = json!(subject);
-                            }
-                            format!(
+                            let web_url = if subject.is_empty() {
+                                String::new()
+                            } else {
+                                url_cache
+                                    .entry(norm_subj.clone())
+                                    .or_insert_with(|| {
+                                        tim_url_don_theo_ma(
+                                            &gc, &rt, nguon, &so_tk, thu_muc, &subject,
+                                        )
+                                    })
+                                    .clone()
+                            };
+                            let id_the = uuid::Uuid::new_v4().to_string();
+                            let (card_payload, fallback_payload) = tao_payload_chuyen_tiep_moi(
+                                kenh_nguon, &head, &text, &subject, &web_url, &id_the,
+                            );
+                            let purl = format!(
                                 "/teams/{}/channels/{}/messages",
                                 urlencoding::encode(dst_tid),
                                 urlencoding::encode(dst_cid)
-                            )
-                        };
-                        rt.block_on(
-                            gc.gui(YeuCau::post(&purl, &payload.to_string()).scope(SCOPE_CHAT_GUI)),
-                        )
-                        .map_err(|e| e.msg())?;
+                            );
+                            let raw = match rt.block_on(
+                                gc.get_json(
+                                    YeuCau::post(&purl, &card_payload.to_string())
+                                        .scope(SCOPE_CHAT_GUI),
+                                ),
+                            ) {
+                                Err(e) if !subject.is_empty() && nen_thu_dang_link(&e) => rt
+                                    .block_on(
+                                        gc.get_json(
+                                            YeuCau::post(&purl, &fallback_payload.to_string())
+                                                .scope(SCOPE_CHAT_GUI),
+                                        ),
+                                    )
+                                    .map_err(|e2| e2.msg())?,
+                                Err(e) => return Err(e.msg()),
+                                Ok(r) => r,
+                            };
+                            if !norm_subj.is_empty()
+                                && let Ok(rv) = serde_json::from_str::<Value>(&raw)
+                                && let Some(new_id) = rv["id"].as_str()
+                            {
+                                dst_threads
+                                    .entry(kenh_dich.clone())
+                                    .or_default()
+                                    .entry(norm_subj.clone())
+                                    .or_insert_with(|| new_id.to_owned());
+                            }
+                        }
                         so_tin += 1;
                     }
                 }
@@ -725,4 +903,46 @@ fn chay_tin_moi(
         format!("{so_tin} tin")
     };
     Ok((tom_tat, ids_moi, du_kien, tb_app, wf_goi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_new_thread_has_header_and_adaptive_card_shortcut() {
+        let (card, fallback) = tao_payload_chuyen_tiep_moi(
+            "OHTA-受注",
+            "[OHTA-受注] 岡田 · 22/12 09:42",
+            "PDFを",
+            "132378",
+            "https://contoso.sharepoint.com/lists/orders/DispForm.aspx?ID=42",
+            "card-1",
+        );
+        assert_eq!(card["subject"], "132378");
+        let content = card["body"]["content"].as_str().unwrap();
+        assert!(content.contains("Trao đổi chuyển tiếp từ OHTA-受注"));
+        assert!(content.contains("<attachment id=\"card-1\"></attachment>"));
+        assert!(content.contains("[OHTA-受注] 岡田 · 22/12 09:42"));
+        assert!(content.contains("PDFを"));
+        assert!(
+            content.find("Trao đổi chuyển tiếp từ").unwrap()
+                < content.find("<attachment id=\"card-1\"></attachment>").unwrap()
+        );
+        let att = &card["attachments"][0];
+        assert_eq!(att["contentType"], "application/vnd.microsoft.card.adaptive");
+        let card_json: Value = serde_json::from_str(att["content"].as_str().unwrap()).unwrap();
+        assert_eq!(card_json["body"][0]["text"], "📋 Về: 132378");
+        assert_eq!(card_json["actions"][0]["title"], "Mở đơn 132378");
+        assert_eq!(
+            card_json["actions"][0]["url"],
+            "https://contoso.sharepoint.com/lists/orders/DispForm.aspx?ID=42"
+        );
+        let fb_content = fallback["body"]["content"].as_str().unwrap();
+        assert!(fb_content.contains("DispForm.aspx?ID=42"));
+        assert!(co_dau_chuyen_tiep(
+            "Trao đổi chuyển tiếp từ OHTA-受注\n[OHTA-受注] 岡田",
+            "OHTA-受注"
+        ));
+    }
 }
