@@ -789,7 +789,10 @@ impl Nghe {
             return Ok((None, da_bao_moi));
         }
         let tin: Vec<Value> = tin_all.iter().map(tin_json).collect();
-        Ok((Some(json!({ "tin": tin, "moc": moc_chu, "id": job.don, "nguon": job.nguon })), da_bao_moi))
+        Ok((
+            Some(json!({ "tin": tin, "moc": moc_chu, "id": job.don, "nguon": job.nguon })),
+            da_bao_moi,
+        ))
     }
 
     /// Resumes the jobs parked for an account whose refresh token has changed: it signed in

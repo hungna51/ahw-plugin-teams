@@ -43,14 +43,20 @@ impl KhoKeyring {
     /// `(version, piece count)`; version is empty for the older layout. `None`: no token stored.
     fn doc_n(id: &str) -> Result<Option<(String, usize)>, String> {
         match Self::muc(id, "n")?.get_password() {
-            Ok(n) => phan_n(&n).map(Some).ok_or_else(|| format!("credential `{id}.n` is not valid")),
+            Ok(n) => phan_n(&n)
+                .map(Some)
+                .ok_or_else(|| format!("credential `{id}.n` is not valid")),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
     }
 
     fn ten_manh(ban: &str, i: usize) -> String {
-        if ban.is_empty() { i.to_string() } else { format!("v{ban}.{i}") }
+        if ban.is_empty() {
+            i.to_string()
+        } else {
+            format!("v{ban}.{i}")
+        }
     }
 
     fn xoa_muc(id: &str, hau_to: &str) -> Result<(), String> {
@@ -80,7 +86,9 @@ impl TokenStore for KhoKeyring {
         // A writer may delete the version we are reading right after switching to a new one:
         // read `<id>.n` again and read the pieces of the version it names now.
         for lan in 0..5 {
-            let Some((ban, n)) = Self::doc_n(id)? else { return Ok(None) };
+            let Some((ban, n)) = Self::doc_n(id)? else {
+                return Ok(None);
+            };
             let mut token = String::new();
             let mut doi_ban = false;
             for i in 0..n {
@@ -98,7 +106,9 @@ impl TokenStore for KhoKeyring {
             }
             std::thread::sleep(std::time::Duration::from_millis(40 * (lan + 1)));
         }
-        Err(format!("không đọc được token của `{id}`: nó bị đổi liên tục"))
+        Err(format!(
+            "không đọc được token của `{id}`: nó bị đổi liên tục"
+        ))
     }
 
     fn ghi(&self, id: &str, token: &str) -> Result<(), String> {
@@ -347,17 +357,31 @@ pub struct TokenMoi {
 /// no token. Best effort: a failure to write is ignored.
 fn ghi_ly_do_dang_nhap(id: &str, ma: u16, loi: &serde_json::Value) {
     use std::io::Write;
-    let Some(goc) = std::env::var_os("LOCALAPPDATA") else { return };
+    let Some(goc) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
     let dir = std::path::Path::new(&goc).join("ahw-plugin-teams");
-    let mo_ta: String = loi["error_description"].as_str().unwrap_or_default().chars().take(400).collect();
+    let mo_ta: String = loi["error_description"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(400)
+        .collect();
     let dong = format!(
         "{} | tai_khoan={id} | http={ma} | error={} | codes={} | {}\n",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
         loi["error"].as_str().unwrap_or_default(),
         loi["error_codes"],
         mo_ta.replace(['\r', '\n'], " ")
     );
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("dang-nhap-loi.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("dang-nhap-loi.log"))
+    {
         let _ = f.write_all(dong.as_bytes());
     }
 }
@@ -399,13 +423,12 @@ pub async fn doi_token(
         if !ma.is_success() {
             let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
             ghi_ly_do_dang_nhap(id, ma.as_u16(), &loi);
-            if loi["error"].as_str() == Some("invalid_grant") {
-                if let Ok(Some(nay)) = kho.doc(id) {
-                    if nay != refresh {
-                        refresh = nay;
-                        continue;
-                    }
-                }
+            if loi["error"].as_str() == Some("invalid_grant")
+                && let Ok(Some(nay)) = kho.doc(id)
+                && nay != refresh
+            {
+                refresh = nay;
+                continue;
             }
             return Err(match loi["error"].as_str() {
                 Some("invalid_grant" | "interaction_required") => LoiToken::CanDangNhapLai,
@@ -437,7 +460,10 @@ mod tests_manh {
 
     #[test]
     fn n_entry_reads_the_new_and_the_older_layout() {
-        assert_eq!(phan_n("1797854315939:3"), Some(("1797854315939".to_string(), 3)));
+        assert_eq!(
+            phan_n("1797854315939:3"),
+            Some(("1797854315939".to_string(), 3))
+        );
         assert_eq!(phan_n("2"), Some((String::new(), 2)));
         assert_eq!(phan_n("abc"), None);
         assert_eq!(phan_n("12:x"), None);
