@@ -30,8 +30,8 @@ fn every_block_and_tool_command_is_known_to_the_executable() {
     let (khoi, cong_cu) = (commands("block"), commands("tool"));
     assert_eq!(
         (khoi.len(), cong_cu.len()),
-        (8, 8),
-        "the eight actions, as blocks and as tools"
+        (8, 9),
+        "eight actions as blocks; as tools those plus liet-ke-kenh, which only reads"
     );
     for c in khoi.iter().chain(&cong_cu) {
         assert_eq!(c[0], "teams-plugin.exe");
