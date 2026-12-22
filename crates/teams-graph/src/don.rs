@@ -414,11 +414,13 @@ impl GraphClient {
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );
-        let mut tin = doc_tin(
-            &self
-                .get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC))
-                .await?,
-        );
+        // The first message may be gone (deleted root) while its replies are still there: a 404 on it
+        // alone is not a failure.
+        let mut tin = match self.get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC)).await {
+            Ok(js) => doc_tin(&js),
+            Err(e) if e.msg().starts_with("Graph 404") => Vec::new(),
+            Err(e) => return Err(e),
+        };
         // 50 replies a page; 20 pages cover a thread of 1000 replies.
         for trang in self
             .get_trang(
