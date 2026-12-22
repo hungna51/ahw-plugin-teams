@@ -453,8 +453,11 @@ async fn tim_kenh_jp(gc: &GraphClient, n: &Nguon) -> Kq<(String, String)> {
 
 async fn chat_gui(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Value>) -> Kq<Value> {
     let (h, cot_dau) = chuoi_va_cot(gc, n, don).await?;
-    let chon = match chu(o, "chuoi") {
-        "" => None,
+    // Explicit `vung` with empty `chuoi` means the UI is creating a new thread in that channel.
+    // Omitting both `chuoi` and `vung` keeps the legacy behavior (picking the order's existing thread).
+    let chon = match (chu(o, "chuoi"), chu(o, "vung"), h.is_empty()) {
+        ("", "", false) => Some(chon_chuoi(&h, o)?.1.clone()),
+        ("", _, _) => None,
         _ => Some(chon_chuoi(&h, o)?.1.clone()),
     };
     let mut ts = o.clone();
