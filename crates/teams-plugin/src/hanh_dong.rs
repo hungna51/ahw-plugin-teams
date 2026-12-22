@@ -121,8 +121,9 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 8] = [
+    const CO: [&str; 9] = [
         "liet-ke-don",
+        "liet-ke-kenh",
         "doc-don",
         "liet-ke-tep",
         "tai-tep",
@@ -154,7 +155,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         _ => BoLoc::default(),
     };
     nguon.kiem_bo_loc(&loc)?;
-    let don = if ten == "liet-ke-don" {
+    let don = if ten == "liet-ke-don" || ten == "liet-ke-kenh" {
         String::new()
     } else {
         can(ts, "don")?
@@ -232,6 +233,14 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                     da_luu.push(format!("{hien}/{}", ten_tep.to_string_lossy()));
                 }
                 Ok(json!({ "tep": da_luu, "_cong_tep": "tep" }))
+            }
+            "liet-ke-kenh" => {
+                let ds = gc.kenh_cua_nhom(&nguon.nhom_id).await?;
+                let kenh: Vec<Value> = ds
+                    .iter()
+                    .map(|(id, ten)| json!({ "id": id, "ten": ten, "la_kenh_nguon": *id == nguon.kenh_id }))
+                    .collect();
+                Ok(json!({ "kenh": kenh }))
             }
             "sua-don" => crate::ghi::sua_don(&gc, nguon, &don, ts).await,
             "dinh-tep" => crate::ghi::dinh_tep(&gc, nguon, &don, ts).await,
