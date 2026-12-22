@@ -138,6 +138,74 @@ fn ten_nguoi_tag(m: &Value, toi_ids: &BTreeSet<String>) -> Vec<String> {
     names
 }
 
+/// Lowercased order code of a title, without the `Re:` / `Về:` / `Fw:` in front of it
+/// and without a trailing ` (2)`.
+fn ma_cua_tieu_de(tieu_de: &str) -> String {
+    // ASCII lowercasing matches the map key and keeps byte positions; `Ề` has the length of `ề`.
+    let thuong = tieu_de.to_ascii_lowercase();
+    let tim = thuong.replace('Ề', "ề");
+    let dau = ["về:", "re:", "fw:"]
+        .iter()
+        .filter_map(|d| tim.rfind(d).map(|i| i + d.len()))
+        .max()
+        .unwrap_or(0);
+    let ma = thuong[dau..].trim();
+    match ma.strip_suffix(')').and_then(|m| m.rsplit_once(" (")) {
+        Some((dau_ma, so)) if !so.is_empty() && so.bytes().all(|b| b.is_ascii_digit()) => {
+            dau_ma.trim_end().to_owned()
+        }
+        _ => ma.to_owned(),
+    }
+}
+
+/// Full order codes a thread names: subject, forwarded tab name, adaptive card text.
+fn ma_tu_tieu_de(th: &Value) -> Vec<String> {
+    let mut tieu_de = vec![th["subject"].as_str().unwrap_or_default().to_owned()];
+    for att in th["attachments"].as_array().into_iter().flatten() {
+        match att["contentType"].as_str() {
+            Some("tabReference") => {
+                tieu_de.extend(att["name"].as_str().map(str::to_owned));
+            }
+            Some("application/vnd.microsoft.card.adaptive") => {
+                let card: Value = att["content"]
+                    .as_str()
+                    .and_then(|c| serde_json::from_str(c).ok())
+                    .unwrap_or_default();
+                for khoi in card["body"].as_array().into_iter().flatten() {
+                    let Some(text) = khoi["text"].as_str() else {
+                        continue;
+                    };
+                    let tim = text.to_lowercase();
+                    if khoi["type"] == "TextBlock" && (tim.contains("về:") || tim.contains("re:"))
+                    {
+                        tieu_de.push(text.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    tieu_de
+        .iter()
+        .map(|t| ma_cua_tieu_de(t))
+        .filter(|m| !m.is_empty())
+        .collect()
+}
+
+/// The order of a thread, by the full code in its title. Digits in the text count only when there
+/// is no title: cutting `132345-2` down to digits would open another order.
+fn don_cua_chu_de<'a>(
+    th: &Value,
+    don_nguon: Option<&'a BTreeMap<String, DonInfo>>,
+) -> Option<&'a DonInfo> {
+    let don_nguon = don_nguon?;
+    let ma = ma_tu_tieu_de(th);
+    if ma.is_empty() {
+        return don_nguon.get(&ma_chu_de_tu_tin(th).to_ascii_lowercase());
+    }
+    ma.iter().find_map(|m| don_nguon.get(m))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn xet_tin(
     nguon_ten: &str,
@@ -291,13 +359,7 @@ pub fn chay(_args: &[&str]) -> Result<Value, String> {
         let threads = v["value"].as_array().cloned().unwrap_or_default();
         let thread_don: Vec<Option<&DonInfo>> = threads
             .iter()
-            .map(|th| {
-                let ma = ma_chu_de_tu_tin(th).to_ascii_lowercase();
-                if ma.is_empty() {
-                    return None;
-                }
-                don_nguon.and_then(|m| m.get(&ma))
-            })
+            .map(|th| don_cua_chu_de(th, don_nguon))
             .collect();
 
         for (th, don) in threads.iter().zip(&thread_don) {
@@ -396,4 +458,124 @@ pub fn chay(_args: &[&str]) -> Result<Value, String> {
         "view": "thong_bao",
         "thong_bao": out,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ban_do(ma: &[&str]) -> BTreeMap<String, DonInfo> {
+        ma.iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let don = DonInfo {
+                    id: (i + 1).to_string(),
+                    ma: m.to_string(),
+                    nguoi_lam: String::new(),
+                    nguoi_check: String::new(),
+                };
+                (m.to_ascii_lowercase(), don)
+            })
+            .collect()
+    }
+
+    fn tim(th: &Value, ma: &[&str]) -> Option<String> {
+        don_cua_chu_de(th, Some(&ban_do(ma))).map(|d| d.ma.clone())
+    }
+
+    fn tra_loi_tab(ten: &str) -> Value {
+        json!({
+            "subject": "",
+            "body": { "content": "<attachment id=\"a\"></attachment>" },
+            "attachments": [
+                { "contentType": "reference", "name": "261215 abc.zip",
+                  "contentUrl": "https://x/261215%20abc.zip" },
+                { "contentType": "tabReference", "content": null, "name": ten },
+            ],
+        })
+    }
+
+    #[test]
+    fn tra_loi_tab_co_hau_to() {
+        let th = tra_loi_tab("Re: 132378-A");
+        assert_eq!(
+            tim(&th, &["261215", "132378-A"]).as_deref(),
+            Some("132378-A")
+        );
+    }
+
+    #[test]
+    fn the_adaptive() {
+        let card = json!({
+            "type": "AdaptiveCard",
+            "body": [{ "type": "TextBlock", "text": "📋 Về: 132166-1" }],
+        });
+        let th = json!({
+            "subject": null,
+            "body": { "content": "<p>Trao đổi chuyển tiếp từ OHTA-受注</p><attachment id=\"a\"></attachment>" },
+            "attachments": [{ "contentType": "application/vnd.microsoft.card.adaptive",
+                              "name": null, "content": card.to_string() }],
+        });
+        assert_eq!(tim(&th, &["132166-1"]).as_deref(), Some("132166-1"));
+    }
+
+    #[test]
+    fn khong_noi_nham_don_khac() {
+        let th = tra_loi_tab("Re: 132345-2");
+        assert_eq!(
+            tim(&th, &["132345", "132345-2"]).as_deref(),
+            Some("132345-2")
+        );
+        assert_eq!(tim(&th, &["132345"]), None);
+    }
+
+    #[test]
+    fn ma_co_chu_va_tien_to() {
+        let th = tra_loi_tab("Về: C129192");
+        assert_eq!(tim(&th, &["C129192"]).as_deref(), Some("C129192"));
+        let th = json!({ "subject": "VỀ: Fw: 130297-Ｃ " });
+        assert_eq!(tim(&th, &["130297-Ｃ"]).as_deref(), Some("130297-Ｃ"));
+        let th = json!({ "subject": "RE: 132378-A" });
+        assert_eq!(tim(&th, &["132378-A"]).as_deref(), Some("132378-A"));
+    }
+
+    #[test]
+    fn bo_so_dem_cuoi_tieu_de() {
+        let th = json!({ "subject": "RE: 132378-A (2)" });
+        assert_eq!(tim(&th, &["132378-A"]).as_deref(), Some("132378-A"));
+    }
+
+    #[test]
+    fn khong_co_tieu_de_thi_lay_so_trong_noi_dung() {
+        let th = json!({ "subject": null, "body": { "content": "<p>đơn 132378 nhé</p>" } });
+        assert_eq!(tim(&th, &["132378"]).as_deref(), Some("132378"));
+    }
+
+    #[test]
+    fn thong_bao_co_don() {
+        let mut th = tra_loi_tab("Re: 132378-A");
+        th["id"] = json!("1");
+        th["createdDateTime"] = json!("2026-12-22T00:00:00Z");
+        th["from"] = json!({ "user": { "id": "u", "displayName": "An" } });
+        let map = ban_do(&["132378-A"]);
+        let loc = BoLocThongBao {
+            tat_ca: true,
+            don_ai: false,
+            chi_tag: false,
+        };
+        let (_, _, v) = xet_tin(
+            "nguon",
+            &th,
+            don_cua_chu_de(&th, Some(&map)),
+            &BTreeSet::new(),
+            &[],
+            loc,
+            0,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(v["don_id"], "1");
+        assert_eq!(v["don_ma"], "132378-A");
+        assert!(v["message"].as_str().unwrap().starts_with("Đơn 132378-A:"));
+    }
 }
