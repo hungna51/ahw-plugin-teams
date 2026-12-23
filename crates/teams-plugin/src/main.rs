@@ -14,6 +14,7 @@ mod tab_bang_don;
 mod tab_chi_tiet;
 mod tab_don;
 mod tab_kho;
+mod tab_nhan_viec;
 mod tab_sua_nhieu;
 mod tab_tag;
 mod tab_tai_khoan;
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
         ["tab", "auto", rest @ ..] => tab_auto::chay(rest),
         ["tab", "thong-bao", rest @ ..] => tab_thong_bao::chay(rest),
         ["tab", "tag", rest @ ..] => tab_tag::chay(rest),
+        ["tab", "nhan-viec", rest @ ..] => tab_nhan_viec::chay(rest),
         ["tab", "sua-nhieu", rest @ ..] => tab_sua_nhieu::chay(rest),
         ["tab", "chi-tiet", rest @ ..] => tab_chi_tiet::chay(rest),
         ["tab", "cua-so-don", rest @ ..] => cua_so_don::chay(rest),
