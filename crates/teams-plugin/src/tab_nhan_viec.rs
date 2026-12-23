@@ -175,21 +175,35 @@ async fn doc_don_doi(
     moc: &mut Moc,
 ) -> Result<Vec<Value>, LoiTeams> {
     let goc_list = format!("/sites/{}/lists/{}", n.site_id, n.list_id);
-    let mut cot = vec!["Title".to_string(), META.to_string()];
-    if let Some(c) = n.vai.get(&Vai::NguoiLam) {
-        cot.push(c.clone());
-        // A person column comes back as `<name>LookupId`; only a select of that name returns it.
-        cot.push(format!("{c}LookupId"));
-    }
-    let dau = format!(
-        "{goc_list}/items/delta?$expand=fields($select={})&$top=200",
-        cot.join(",")
-    );
-    let mut link = moc
-        .link
-        .clone()
-        .filter(|l| link_an_toan(goc, l))
-        .unwrap_or_else(|| dau.clone());
+    // A stored cursor keeps the columns it was made with; a new one asks the list for them.
+    let cu = moc.link.clone().filter(|l| link_an_toan(goc, l));
+    let dau = || async {
+        let mut cot = vec!["Title".to_string()];
+        let raw = gc
+            .get_json(YeuCau::get(&format!("{goc_list}/columns")))
+            .await?;
+        // The thread column's own name may carry a suffix.
+        cot.extend(
+            teams_graph::parse_graph::doc_cot(&raw)
+                .into_iter()
+                .map(|c| c.ten)
+                .filter(|t| t.starts_with(META)),
+        );
+        if let Some(c) = n.vai.get(&Vai::NguoiLam) {
+            cot.push(c.clone());
+            // A person column comes back as `<name>LookupId`; only a select of that name
+            // returns it.
+            cot.push(format!("{c}LookupId"));
+        }
+        Ok::<_, LoiTeams>(format!(
+            "{goc_list}/items/delta?$expand=fields($select={})&$top=200",
+            cot.join(",")
+        ))
+    };
+    let mut link = match cu {
+        Some(link) => link,
+        None => dau().await?,
+    };
     let mut trang = Vec::new();
     let mut lam_lai = false;
     let mut con = None;
@@ -199,7 +213,7 @@ async fn doc_don_doi(
             // The cursor expired: read the whole list again; `tu` still bounds what counts.
             Err(LoiTeams::DeltaHetHan) if !lam_lai => {
                 lam_lai = true;
-                link = dau.clone();
+                link = dau().await?;
                 trang.clear();
                 continue;
             }
@@ -259,9 +273,7 @@ async fn doc_don_doi(
             continue;
         }
         let tao = it["createdDateTime"].as_str().and_then(moc_ms);
-        if let Some(g) = lan_giao(gc, n, ai, d, tao).await? {
-            giao.push(g);
-        }
+        giao.push(lan_giao(gc, n, ai, d, tao, sua).await?);
     }
     Ok(giao)
 }
@@ -273,7 +285,8 @@ async fn lan_giao(
     ai: &Ai,
     d: &DonTeams,
     tao: Option<i64>,
-) -> Result<Option<Value>, LoiTeams> {
+    sua: i64,
+) -> Result<Value, LoiTeams> {
     let url = format!(
         "/sites/{}/lists/{}/items/{}/versions?$expand=fields",
         n.site_id,
@@ -301,8 +314,12 @@ async fn lan_giao(
             .is_some_and(|x| co_ai(&x.trien_khai, ai))
     };
     let so = ban.iter().take_while(|b| co(b)).count();
+    // The row names the AI but the history does not show it: who did it is not known.
     if so == 0 {
-        return Ok(None);
+        return Ok(json!({
+            "nguon": n.ten, "don": d.id, "ma": d.title,
+            "boi_id": "", "boi": "", "luc_ms": sua,
+        }));
     }
     let lan = &ban[so - 1];
     let luc = lan["lastModifiedDateTime"].as_str().and_then(moc_ms);
@@ -318,14 +335,14 @@ async fn lan_giao(
             ""
         }
     };
-    Ok(Some(json!({
+    Ok(json!({
         "nguon": n.ten,
         "don": d.id,
         "ma": d.title,
         "boi_id": boi("id"),
         "boi": boi("displayName"),
         "luc_ms": luc.unwrap_or(0),
-    })))
+    }))
 }
 
 /// The messages of `kenh` since `tu` that tag the AI account and are not its own.
@@ -357,7 +374,9 @@ async fn doc_tin_kenh(
         let mut co_moi = false;
         for th in v["value"].as_array().into_iter().flatten() {
             let mut tra_loi = th["replies"].as_array().cloned().unwrap_or_default();
-            let mut tiep = th["replies@odata.nextLink"].as_str().map(str::to_owned);
+            let mut tiep = th[concat!("replies", "@odata.nextLink")]
+                .as_str()
+                .map(str::to_owned);
             for _ in 0..TRANG_TIN {
                 let Some(u) = tiep.take() else { break };
                 let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;

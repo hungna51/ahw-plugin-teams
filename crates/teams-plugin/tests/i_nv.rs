@@ -241,3 +241,17 @@ fn i_nv_05_the_next_read_goes_on_from_the_cursor_and_a_failed_part_is_named() {
     let got = run(&rig, &sv, &[], json!({"tu_ms": tu, "moc": null}));
     assert!(!got["loi"].as_array().unwrap().is_empty(), "{got}");
 }
+
+#[test]
+fn i_nv_06_a_history_without_the_columns_still_reports_the_assignment() {
+    let versions = vec![json!({"id": "1.0", "lastModifiedDateTime": "2026-12-20T02:00:00Z"})];
+    let (rig, sv) = setup(routes(versions, vec![]));
+    let got = run(
+        &rig,
+        &sv,
+        &[],
+        json!({"tu_ms": ms("2026-12-20T00:00:00Z"), "moc": null}),
+    );
+    assert_eq!(got["giao"][0]["boi_id"], "", "{got}");
+    assert_eq!(got["giao"][0]["don"], "7", "{got}");
+}
