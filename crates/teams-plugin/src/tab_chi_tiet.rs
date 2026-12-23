@@ -49,7 +49,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
         .map_err(|e| e.to_string())
 }
 
-fn thu_muc_tai(data_dir: &Path) -> PathBuf {
+pub(crate) fn thu_muc_tai(data_dir: &Path) -> PathBuf {
     if let Ok(s) = std::env::var("AHW_SETTING_THU_MUC_TAI") {
         let t = s.trim();
         if !t.is_empty() {

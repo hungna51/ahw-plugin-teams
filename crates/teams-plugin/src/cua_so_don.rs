@@ -5,14 +5,14 @@
 use crate::form_don::{VaoForm, dung_form, mo_ta_du_phong};
 use crate::hanh_dong::tin_json;
 use crate::tab_bang_don::dinh_nghia;
-use crate::tab_chi_tiet::{mo_tep, tai_anh_cuc_bo};
+use crate::tab_chi_tiet::{mo_tep, tai_anh_cuc_bo, thu_muc_tai};
 use crate::tab_don::{chon_nguon_tab, chon_tai_khoan_tab, doc_stdin};
 use crate::tab_xem::mo_client;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use teams_graph::bieu_mau::{bieu_mau_cua_list, co_quyen_sua, quen_bieu_mau};
-use teams_graph::chat::doc_hoi_thoai;
-use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
+use teams_graph::chat::{doc_hoi_thoai, ma_share, ten_tep_khong_trung};
+use teams_graph::graph_client::{GraphClient, SCOPE_CHAT_DOC, SCOPE_CHINH, YeuCau};
 use teams_graph::models::{HoiThoai, TinNhan};
 use teams_graph::nguon::{Nguon, SoNguon};
 use teams_graph::parse_graph::{bo_dau, html_decode};
@@ -535,11 +535,134 @@ async fn chat_thanh_vien(gc: &GraphClient, n: &Nguon, o: &Map<String, Value>) ->
     Ok(json!({ "lenh": "chat-thanh-vien", "thanh_vien": ds }))
 }
 
+/// Sanitizes a chat attachment filename for Windows while preserving its extension.
+fn ten_tep_chat_an_toan(raw: &str, url: &str) -> Kq<String> {
+    let fallback = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|s| s.rsplit('/').next())
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| s.to_owned())
+        })
+        .unwrap_or_default();
+    let candidate = if raw.trim().is_empty() {
+        fallback.as_str()
+    } else {
+        raw.trim()
+    };
+    let candidate = if candidate.is_empty() {
+        "tep"
+    } else {
+        candidate
+    };
+    let base = Path::new(candidate)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("tep");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).to_owned();
+    if cleaned.is_empty() {
+        return Err("Tên tệp không hợp lệ.".into());
+    }
+    Ok(cleaned)
+}
+
+/// Downloads a file referenced in a Teams chat message into the download folder and returns its local path.
+async fn chat_tep_mo(
+    gc: &GraphClient,
+    n: &Nguon,
+    o: &Map<String, Value>,
+    thu_muc: &Path,
+) -> Kq<Value> {
+    let url = can(o, "url")?;
+    let ten_tep = ten_tep_chat_an_toan(chu(o, "ten"), &url)?;
+    let dich_dir = thu_muc_tai(thu_muc);
+    let share = ma_share(&url);
+
+    // Try Microsoft Graph Shares API first (supports Teams reference attachments).
+    let meta_url = format!("/shares/{share}/driveItem?$select=name,size");
+    if let Ok(raw) = gc.get_json(YeuCau::get(&meta_url).scope(SCOPE_CHINH)).await
+        && let Ok(v) = serde_json::from_str::<Value>(&raw)
+        && let Some(sz) = v["size"].as_u64()
+    {
+        if sz > TOI_DA_BYTE {
+            return Err(qua_lon(&ten_tep));
+        }
+        let co = dich_dir.join(&ten_tep);
+        if sz > 0
+            && let Ok(m) = std::fs::metadata(&co)
+            && m.is_file()
+            && m.len() == sz
+        {
+            return Ok(json!({
+                "lenh": "chat-tep-mo",
+                "ten": ten_tep,
+                "duong_dan_may": co.to_string_lossy(),
+                "thong_bao": format!("Tệp `{ten_tep}` đã có sẵn."),
+            }));
+        }
+    }
+
+    let content_url = format!("/shares/{share}/driveItem/content");
+    let bytes = match gc.gui(YeuCau::get(&content_url).scope(SCOPE_CHINH)).await {
+        Ok(res) => match res.bytes().await {
+            Ok(b) => b.to_vec(),
+            Err(_) => gc.tai_bytes_url(n, &url).await.map_err(|e| e.msg())?,
+        },
+        Err(_) => gc.tai_bytes_url(n, &url).await.map_err(|e| e.msg())?,
+    };
+    if bytes.len() as u64 > TOI_DA_BYTE {
+        return Err(qua_lon(&ten_tep));
+    }
+
+    std::fs::create_dir_all(&dich_dir)
+        .map_err(|e| format!("Không tạo được thư mục tải `{}`: {e}", dich_dir.display()))?;
+    let existing = dich_dir.join(&ten_tep);
+    if let Ok(m) = std::fs::metadata(&existing)
+        && m.is_file()
+        && m.len() == bytes.len() as u64
+        && std::fs::read(&existing).is_ok_and(|old| old == bytes)
+    {
+        return Ok(json!({
+            "lenh": "chat-tep-mo",
+            "ten": ten_tep,
+            "duong_dan_may": existing.to_string_lossy(),
+            "thong_bao": format!("Tệp `{ten_tep}` đã có sẵn."),
+        }));
+    }
+
+    let da_co: Vec<String> = std::fs::read_dir(&dich_dir)
+        .map_err(|e| format!("Không đọc được thư mục tải `{}`: {e}", dich_dir.display()))?
+        .filter_map(|e| e.ok()?.file_name().to_str().map(String::from))
+        .collect();
+    let ten_luu = ten_tep_khong_trung(&ten_tep, &da_co);
+    let dich = dich_dir.join(&ten_luu);
+    std::fs::write(&dich, &bytes)
+        .map_err(|e| format!("Không ghi được `{}`: {e}", dich.display()))?;
+    Ok(json!({
+        "lenh": "chat-tep-mo",
+        "ten": ten_luu,
+        "duong_dan_may": dich.to_string_lossy(),
+        "thong_bao": format!("Đã tải `{ten_luu}`."),
+    }))
+}
+
 pub fn chay(args: &[&str]) -> Kq<Value> {
     let (lenh, con) = args
         .split_first()
         .ok_or("usage: teams-plugin tab cua-so-don <lenh> [nguon [tai_khoan]]")?;
-    const LENH: [&str; 10] = [
+    const LENH: [&str; 11] = [
         "doc",
         "luu",
         "tep-ds",
@@ -550,6 +673,7 @@ pub fn chay(args: &[&str]) -> Kq<Value> {
         "chat-gui",
         "chat-cam-xuc",
         "chat-thanh-vien",
+        "chat-tep-mo",
     ];
     if !LENH.contains(lenh) {
         return Err(format!(
@@ -560,7 +684,7 @@ pub fn chay(args: &[&str]) -> Kq<Value> {
     let stdin = doc_stdin()?;
     let o = stdin.as_object().cloned().unwrap_or_default();
     // Everything that needs no network is checked first, so a wrong request sends nothing.
-    let don = if *lenh == "chat-thanh-vien" {
+    let don = if matches!(*lenh, "chat-thanh-vien" | "chat-tep-mo") {
         String::new()
     } else {
         can(&o, "don")?
@@ -608,6 +732,7 @@ pub fn chay(args: &[&str]) -> Kq<Value> {
             "chat-doc" => chat_doc(&gc, nguon, &don, &thu_muc).await,
             "chat-gui" => chat_gui(&gc, nguon, &don, &o).await,
             "chat-cam-xuc" => chat_cam_xuc(&gc, nguon, &don, &o).await,
+            "chat-tep-mo" => chat_tep_mo(&gc, nguon, &o, &thu_muc).await,
             _ => chat_thanh_vien(&gc, nguon, &o).await,
         }
     })
