@@ -866,7 +866,7 @@ mod tests {
             <p><img src="https://statics.teams.cdn.office.net/evergreen-assets/emojis/smile.png" itemtype="http://schema.skype.com/Emoji"></p>
             <p><img src="https://evilgiphy.com/a.gif"></p>
             <p><img src="http://media.giphy.com/insecure.gif"></p>
-            <p><img src="https://user:pass@media.giphy.com/auth.gif"></p>
+            <p><img src="https://user:pass!@media.giphy.com/auth.gif"></p>
             <p><img src="https://example.com/nope.gif"></p>
         "#;
         assert_eq!(
