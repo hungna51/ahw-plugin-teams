@@ -29,13 +29,31 @@ pub fn kho_token() -> Box<dyn TokenStore> {
 }
 
 /// Windows Credential Manager. Entry `<id>.n` holds `<version>:<piece count>` (a bare number is the
-/// older layout), the pieces are `<id>.v<version>.<i>`. A write puts the pieces of a NEW version first
-/// and switches `<id>.n` last, so a process reading while another writes sees the old token or the
-/// new one, never half of each (a mixed token made Microsoft answer `invalid_grant` and the account
-/// ask to sign in again with a refresh token that was fine).
+/// older layout), the pieces are `<id>.v<version>.<i>`. A write fills the slot of `O_GHI` that is not
+/// in use and switches `<id>.n` last, so a write cut short leaves the old token whole. Two fixed slots,
+/// because a version per write piled up until the credential store was full. Every access holds
+/// `keyring.lock`: many plugin processes read and write at the same time.
 pub struct KhoKeyring;
 
+/// The two versions a write alternates between.
+const O_GHI: [&str; 2] = ["a", "b"];
+
 impl KhoKeyring {
+    /// Held until the returned file is dropped.
+    fn khoa(ghi: bool) -> Result<std::fs::File, String> {
+        let dir = thu_muc_du_lieu()?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let tep = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("keyring.lock"))
+            .map_err(|e| e.to_string())?;
+        if ghi { tep.lock() } else { tep.lock_shared() }.map_err(|e| e.to_string())?;
+        Ok(tep)
+    }
+
     fn muc(id: &str, hau_to: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(SERVICE, &format!("{id}.{hau_to}")).map_err(|e| e.to_string())
     }
@@ -66,10 +84,8 @@ impl KhoKeyring {
         }
     }
 
-    fn xoa_ban(id: &str, ban: &str, n: usize) {
-        for i in 0..n {
-            let _ = Self::xoa_muc(id, &Self::ten_manh(ban, i));
-        }
+    fn xoa_ban(id: &str, ban: &str, n: usize) -> Result<(), String> {
+        (0..n).try_for_each(|i| Self::xoa_muc(id, &Self::ten_manh(ban, i)))
     }
 }
 
@@ -82,45 +98,34 @@ fn phan_n(s: &str) -> Option<(String, usize)> {
 }
 
 impl TokenStore for KhoKeyring {
+    /// A lost piece reads as no token: only signing in again brings it back.
     fn doc(&self, id: &str) -> Result<Option<String>, String> {
-        // A writer may delete the version we are reading right after switching to a new one:
-        // read `<id>.n` again and read the pieces of the version it names now.
-        for lan in 0..5 {
-            let Some((ban, n)) = Self::doc_n(id)? else {
-                return Ok(None);
-            };
-            let mut token = String::new();
-            let mut doi_ban = false;
-            for i in 0..n {
-                match Self::muc(id, &Self::ten_manh(&ban, i))?.get_password() {
-                    Ok(m) => token += &m,
-                    Err(keyring::Error::NoEntry) => {
-                        doi_ban = true;
-                        break;
-                    }
-                    Err(e) => return Err(e.to_string()),
-                }
+        let _khoa = Self::khoa(false)?;
+        let Some((ban, n)) = Self::doc_n(id)? else {
+            return Ok(None);
+        };
+        let mut token = String::new();
+        for i in 0..n {
+            match Self::muc(id, &Self::ten_manh(&ban, i))?.get_password() {
+                Ok(m) => token += &m,
+                Err(keyring::Error::NoEntry) => return Ok(None),
+                Err(e) => return Err(e.to_string()),
             }
-            if !doi_ban {
-                return Ok((n > 0).then_some(token));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(40 * (lan + 1)));
         }
-        Err(format!(
-            "không đọc được token của `{id}`: nó bị đổi liên tục"
-        ))
+        Ok((n > 0).then_some(token))
     }
 
     fn ghi(&self, id: &str, token: &str) -> Result<(), String> {
+        let _khoa = Self::khoa(true)?;
         let cu = Self::doc_n(id)?;
-        let ban = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos().to_string())
-            .unwrap_or_else(|_| "0".into());
+        let ban = match &cu {
+            Some((b, _)) if b == O_GHI[0] => O_GHI[1],
+            _ => O_GHI[0],
+        };
         let ky_tu: Vec<char> = token.chars().collect();
         let manh: Vec<String> = ky_tu.chunks(MANH).map(|m| m.iter().collect()).collect();
         for (i, m) in manh.iter().enumerate() {
-            Self::muc(id, &Self::ten_manh(&ban, i))?
+            Self::muc(id, &Self::ten_manh(ban, i))?
                 .set_password(m)
                 .map_err(|e| e.to_string())?;
         }
@@ -129,16 +134,19 @@ impl TokenStore for KhoKeyring {
             .set_password(&format!("{ban}:{}", manh.len()))
             .map_err(|e| e.to_string())?;
         if let Some((ban_cu, n_cu)) = cu {
-            Self::xoa_ban(id, &ban_cu, n_cu);
+            let _ = Self::xoa_ban(id, &ban_cu, n_cu);
         }
         Ok(())
     }
 
     fn xoa(&self, id: &str) -> Result<(), String> {
+        let _khoa = Self::khoa(true)?;
         if let Some((ban, n)) = Self::doc_n(id)? {
-            for i in 0..n {
-                Self::xoa_muc(id, &Self::ten_manh(&ban, i))?;
-            }
+            Self::xoa_ban(id, &ban, n)?;
+        }
+        // Also what a write cut short left behind (a token is 2 pieces today).
+        for ban in O_GHI {
+            Self::xoa_ban(id, ban, 8)?;
         }
         Self::xoa_muc(id, "n")
     }
