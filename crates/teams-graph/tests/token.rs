@@ -139,3 +139,70 @@ fn keyring_store_round_trips_a_long_token_and_cleans_up() {
         assert!(muc.get_password().is_err(), "piece {hau_to} left behind");
     }
 }
+
+/// Names (without the service) of the real store's entries for one account.
+fn muc_dang_co(id: &str) -> Vec<String> {
+    let ra = std::process::Command::new("cmdkey")
+        .arg("/list")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&ra.stdout)
+        .lines()
+        .filter_map(|d| {
+            d.split_once("target=")?
+                .1
+                .trim()
+                .strip_suffix(".ahw-plugin-teams")
+        })
+        .filter(|ten| ten.starts_with(&format!("{id}.")))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+#[ignore = "touches the real credential store"]
+fn a_token_with_a_lost_piece_means_sign_in_again() {
+    let kho = KhoKeyring;
+    let id = "probe-lost-piece";
+    kho.ghi(id, &"x".repeat(1700)).unwrap();
+    let manh_dau = muc_dang_co(id)
+        .into_iter()
+        .find(|t| t.ends_with(".0"))
+        .unwrap();
+    keyring::Entry::new("ahw-plugin-teams", &manh_dau)
+        .unwrap()
+        .delete_credential()
+        .unwrap();
+    let doc = kho.doc(id);
+    kho.ghi(id, "new sign-in").unwrap();
+    let doc_lai = kho.doc(id);
+    kho.xoa(id).unwrap();
+    assert_eq!(doc, Ok(None));
+    assert_eq!(doc_lai, Ok(Some("new sign-in".into())));
+    assert_eq!(muc_dang_co(id), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "touches the real credential store"]
+fn writers_racing_leave_one_whole_token_and_no_old_pieces() {
+    let id = "probe-race";
+    let token = |c: usize| char::from(b'a' + c as u8).to_string().repeat(1700);
+    std::thread::scope(|s| {
+        for c in 0..4 {
+            s.spawn(move || {
+                for _ in 0..5 {
+                    KhoKeyring.ghi(id, &token(c)).unwrap();
+                    let t = KhoKeyring.doc(id).unwrap().unwrap();
+                    assert!((0..4).any(|c| t == token(c)), "mixed token");
+                }
+            });
+        }
+    });
+    let con = muc_dang_co(id);
+    for ten in &con {
+        let _ = keyring::Entry::new("ahw-plugin-teams", ten)
+            .unwrap()
+            .delete_credential();
+    }
+    assert_eq!(con.len(), 3, "`.n` and two pieces, got {con:?}");
+}
