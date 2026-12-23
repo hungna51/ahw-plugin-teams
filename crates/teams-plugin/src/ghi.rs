@@ -244,6 +244,7 @@ async fn tao_chuoi(
     noi_dung: &str,
     tags: &[NguoiTag],
     tep: &[TepChuyen],
+    mot_lan: bool,
 ) -> Kq<String> {
     let id_the = uuid::Uuid::new_v4().to_string();
     let (html_tag, mentions) = tag_html(noi_dung, tags);
@@ -263,7 +264,9 @@ async fn tao_chuoi(
         )
     };
     match gc.dang_tin_dau(n, &kem_the).await {
-        Err(e) if nen_thu_dang_link(&e) => {}
+        // After a 5xx the card may have been posted: a caller that asks for one post only
+        // (`mot_lan`) gets the error instead of a second message.
+        Err(e) if nen_thu_dang_link(&e) && !(mot_lan && e.msg().starts_with("Graph 5")) => {}
         khac => return khac,
     }
     let dau = html_mo_dau(&d.title, &d.web_url, noi_dung, Some(&html_tag));
@@ -382,7 +385,8 @@ pub async fn gui_tin_vao(
             ra["tao_chuoi_moi"] = json!(false);
         }
         None => {
-            let chuoi = tao_chuoi(gc, n, &d, &noi_dung, &tags, &tep).await?;
+            let mot_lan = ts.get("mot_lan").and_then(Value::as_bool) == Some(true);
+            let chuoi = tao_chuoi(gc, n, &d, &noi_dung, &tags, &tep, mot_lan).await?;
             // The message is already out: failing to record the thread is a warning, not an error.
             if let Err(e) = ghi_chuoi_vao_don(gc, n, &d, &chuoi, chu(ts, "cot_chuoi_moi")).await {
                 ra["canh_bao"] =
