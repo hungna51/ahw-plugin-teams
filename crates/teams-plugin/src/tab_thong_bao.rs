@@ -194,7 +194,7 @@ fn ma_tu_tieu_de(th: &Value) -> Vec<String> {
 
 /// The order of a thread, by the full code in its title. Digits in the text count only when there
 /// is no title: cutting `132345-2` down to digits would open another order.
-fn don_cua_chu_de<'a>(
+pub(crate) fn don_cua_chu_de<'a>(
     th: &Value,
     don_nguon: Option<&'a BTreeMap<String, DonInfo>>,
 ) -> Option<&'a DonInfo> {
