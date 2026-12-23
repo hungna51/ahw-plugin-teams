@@ -421,3 +421,10 @@ fn i_tk_03_them_validates_config_duplicates_and_returns_without_pipe_hang() {
     let screen: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(screen.to_string().contains("Đã mở trình duyệt"));
 }
+
+#[test]
+fn i_tk_ai_the_ai_account_is_told_without_any_network() {
+    let rig = Rig::new();
+    let out = tab_json(&rig, &["tab", "tai-khoan", "ai"], &json!({}));
+    assert_eq!(out, json!({"tai_khoan": "AI", "mot_lan": true}));
+}

@@ -394,3 +394,42 @@ fn i_wf_08_conflict_is_retried_once_then_fails() {
         kq.value
     );
 }
+
+/// AHW's gate must never see one send post twice: with `mot_lan` a 5xx on the first post is
+/// not followed by the link form (the first post may have arrived).
+#[test]
+fn i_mot_lan_01_a_server_error_is_not_followed_by_a_second_post() {
+    for (mot_lan, posts) in [(false, 2), (true, 1)] {
+        let loi = route(
+            "POST /v1.0/teams/g1/channels/k1/messages",
+            "502 Bad Gateway",
+            json!({}),
+        )
+        .once();
+        let (rig, sv) = rig(ghi(vec![loi]));
+        let mut args = json!({"nguon": "N1", "don": "8", "tai_khoan": "AI", "noi_dung": "x"});
+        args["mot_lan"] = json!(mot_lan);
+        let kq = act(&rig, &sv, "tool", "gui-tin", &args, true);
+        assert_eq!(kq.ok, !mot_lan, "{}", kq.value);
+        assert_eq!(
+            requests(&sv, "POST /v1.0/teams/g1/channels/k1/messages ").len(),
+            posts
+        );
+    }
+}
+
+/// A clear refusal of the card still falls back to the link form.
+#[test]
+fn i_mot_lan_02_a_refused_card_is_still_posted_as_a_link() {
+    let loi = route(
+        "POST /v1.0/teams/g1/channels/k1/messages",
+        "403 Forbidden",
+        json!({}),
+    )
+    .once();
+    let (rig, sv) = rig(ghi(vec![loi]));
+    let args =
+        json!({"nguon": "N1", "don": "8", "tai_khoan": "AI", "noi_dung": "x", "mot_lan": true});
+    let kq = act(&rig, &sv, "tool", "gui-tin", &args, true);
+    assert!(kq.ok, "{}", kq.value);
+}

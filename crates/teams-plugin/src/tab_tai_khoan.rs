@@ -224,6 +224,11 @@ pub fn chay(lenh: &[&str]) -> Result<Value, String> {
     let inputs = lay_inputs(&stdin);
     let thu_muc = thu_muc_du_lieu()?;
     let mut so = SoTaiKhoan::doc(&thu_muc)?;
+    // What AHW asks before it sends for the AI: the account to name, and that this version
+    // knows `gui-tin`'s `mot_lan`. No network and no token.
+    if lenh == ["ai"] {
+        return Ok(json!({ "tai_khoan": so.mac_dinh_ai, "mot_lan": true }));
+    }
     let kho = kho_token();
 
     let thong_bao: Option<String> = match lenh {
