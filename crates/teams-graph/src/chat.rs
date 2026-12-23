@@ -62,22 +62,162 @@ pub fn them_hoi_thoai(meta: &str, moi: &HoiThoai) -> String {
     json!({ "v1": ds }).to_string()
 }
 
+const PUBLIC_MEDIA_HOSTS: &[&str] = &[
+    "giphy.com",
+    "tenor.com",
+    "tenor.co",
+    "klipy.com",
+    "mm.bing.net",
+    "teams.cdn.office.net",
+    "teams.cdn.live.net",
+    "teams.cdn.office.us",
+    "statics.teams.microsoft.com",
+    "public.onecdn.static.microsoft",
+];
+
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+pub fn la_url_hosted_content(url: &str) -> bool {
+    let low = url.to_ascii_lowercase();
+    low.starts_with("https://graph.microsoft.com/") && url.contains("/hostedContents/")
+}
+
+/// Public HTTPS CDN URLs that Teams uses for GIFs, stickers, and static media.
+/// Downloaded without any Microsoft Graph bearer token.
+pub fn la_url_anh_cong_khai(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.scheme().eq_ignore_ascii_case("https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    PUBLIC_MEDIA_HOSTS.iter().any(|d| host_matches(&host, d))
+}
+
+fn la_url_anh_ho_tro(url: &str) -> bool {
+    la_url_hosted_content(url) || la_url_anh_cong_khai(url)
+}
+
 pub fn anh_trong_tin(html: &str) -> Vec<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r#"(?i)<img[^>]*?\ssrc="([^"]+)""#).unwrap());
+    static RE_IMG: OnceLock<Regex> = OnceLock::new();
+    static RE_SRC: OnceLock<Regex> = OnceLock::new();
+    static RE_ITEMTYPE: OnceLock<Regex> = OnceLock::new();
+    let re_img = RE_IMG.get_or_init(|| Regex::new(r#"(?i)<img\b[^>]*>"#).unwrap());
+    let re_src =
+        RE_SRC.get_or_init(|| Regex::new(r#"(?i)\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+    let re_itemtype = RE_ITEMTYPE
+        .get_or_init(|| Regex::new(r#"(?i)\bitemtype\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for c in re.captures_iter(html) {
-        let u = html_decode(&c[1]);
-        let low = u.to_ascii_lowercase();
-        if low.starts_with("https://graph.microsoft.com/")
-            && u.contains("/hostedContents/")
-            && seen.insert(u.clone())
-        {
+    for m in re_img.find_iter(html) {
+        let tag = m.as_str();
+        if let Some(it) = re_itemtype.captures(tag) {
+            let v = it
+                .get(1)
+                .or_else(|| it.get(2))
+                .map_or("", |x| x.as_str())
+                .to_ascii_lowercase();
+            if v.contains("schema.skype.com/emoji") {
+                continue;
+            }
+        }
+        let Some(c) = re_src.captures(tag) else {
+            continue;
+        };
+        let raw_src = c.get(1).or_else(|| c.get(2)).map_or("", |x| x.as_str());
+        let u = html_decode(raw_src).trim().to_string();
+        if la_url_anh_ho_tro(&u) && seen.insert(u.clone()) {
             out.push(u);
         }
     }
     out
+}
+
+fn thu_thap_anh_adaptive(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("Image")
+                && let Some(u) = map.get("url").and_then(Value::as_str)
+            {
+                out.push(u.trim().to_string());
+            }
+            for key in ["body", "items", "columns"] {
+                if let Some(child) = map.get(key) {
+                    thu_thap_anh_adaptive(child, out);
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                thu_thap_anh_adaptive(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn anh_tu_dinh_kem(m: &Value) -> Vec<String> {
+    let mut raw_urls = Vec::new();
+    for a in m
+        .get("attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let ct = a
+            .get("contentType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ct.starts_with("image/") {
+            if let Some(u) = a.get("contentUrl").and_then(Value::as_str) {
+                raw_urls.push(u.trim().to_string());
+            }
+            continue;
+        }
+        let parsed_owned;
+        let card = match a.get("content") {
+            Some(Value::String(s)) => {
+                let Ok(v) = serde_json::from_str::<Value>(s) else {
+                    continue;
+                };
+                parsed_owned = v;
+                &parsed_owned
+            }
+            Some(v @ Value::Object(_)) => v,
+            _ => continue,
+        };
+        if ct == "application/vnd.microsoft.card.hero"
+            || ct == "application/vnd.microsoft.card.thumbnail"
+        {
+            for img in card
+                .get("images")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(u) = img.get("url").and_then(Value::as_str) {
+                    raw_urls.push(u.trim().to_string());
+                }
+            }
+        } else if ct == "application/vnd.microsoft.card.adaptive" {
+            thu_thap_anh_adaptive(card, &mut raw_urls);
+        }
+    }
+    raw_urls
+        .into_iter()
+        .filter(|u| la_url_anh_ho_tro(u))
+        .collect()
 }
 
 pub fn ma_share(url: &str) -> String {
@@ -450,6 +590,16 @@ fn doc_mot_tin(m: &Value) -> TinNhan {
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
+    let mut anh = if is_html {
+        anh_trong_tin(raw)
+    } else {
+        Vec::new()
+    };
+    for u in anh_tu_dinh_kem(m) {
+        if !anh.contains(&u) {
+            anh.push(u);
+        }
+    }
     TinNhan {
         id,
         nguoi,
@@ -466,11 +616,7 @@ fn doc_mot_tin(m: &Value) -> TinNhan {
             .and_then(|x| x.as_str())
             .and_then(doc_ngay)
             .map(|d| d.naive_local()),
-        anh: if is_html {
-            anh_trong_tin(raw)
-        } else {
-            Vec::new()
-        },
+        anh,
         tep,
         html: if is_html {
             raw.to_string()
@@ -708,5 +854,55 @@ mod tests {
         assert!(html.contains("../hostedContents/1/$value"));
         assert!(html.contains(r#"<attachment id="id-tep-1"></attachment>"#));
         assert_eq!(v["attachments"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn anh_trong_tin_nhan_gif_va_chan_host_la() {
+        let html = r#"
+            <p><img src="https://media1.giphy.com/media/abc/giphy.gif" itemtype="http://schema.skype.com/Giphy"></p>
+            <p><img src='https://media.tenor.com/xyz/cat.gif' alt="cat"></p>
+            <p><img src="https://statics.teams.cdn.office.net/evergreen-assets/stickers/s1.png"></p>
+            <p><img src="https://res.public.onecdn.static.microsoft/evergreen-assets/s2.gif"></p>
+            <p><img src="https://statics.teams.cdn.office.net/evergreen-assets/emojis/smile.png" itemtype="http://schema.skype.com/Emoji"></p>
+            <p><img src="https://evilgiphy.com/a.gif"></p>
+            <p><img src="http://media.giphy.com/insecure.gif"></p>
+            <p><img src="https://user:pass@media.giphy.com/auth.gif"></p>
+            <p><img src="https://example.com/nope.gif"></p>
+        "#;
+        assert_eq!(
+            anh_trong_tin(html),
+            vec![
+                "https://media1.giphy.com/media/abc/giphy.gif",
+                "https://media.tenor.com/xyz/cat.gif",
+                "https://statics.teams.cdn.office.net/evergreen-assets/stickers/s1.png",
+                "https://res.public.onecdn.static.microsoft/evergreen-assets/s2.gif",
+            ]
+        );
+    }
+
+    #[test]
+    fn doc_tin_lay_gif_tu_attachments_va_card() {
+        let tin = json!({
+            "id": "m1",
+            "messageType": "message",
+            "createdDateTime": "2026-12-23T04:03:00Z",
+            "from": {"user": {"displayName": "A"}},
+            "body": {"contentType": "html", "content": ""},
+            "attachments": [
+                {"contentType": "image/gif", "contentUrl": "https://media.giphy.com/media/1/giphy.gif"},
+                {"contentType": "application/vnd.microsoft.card.hero", "content": json!({"images": [{"url": "https://media.tenor.com/2/cat.gif"}]}).to_string()},
+                {"contentType": "application/vnd.microsoft.card.adaptive", "content": json!({"type": "AdaptiveCard", "body": [{"type": "Image", "url": "https://i.giphy.com/3.gif"}]}).to_string()},
+                {"contentType": "image/gif", "contentUrl": "https://evil.example/x.gif"}
+            ]
+        });
+        let ds = doc_tin(&tin.to_string());
+        assert_eq!(
+            ds[0].anh,
+            vec![
+                "https://media.giphy.com/media/1/giphy.gif",
+                "https://media.tenor.com/2/cat.gif",
+                "https://i.giphy.com/3.gif",
+            ]
+        );
     }
 }
