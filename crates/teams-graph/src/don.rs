@@ -329,8 +329,30 @@ impl GraphClient {
             .map_err(|e| loi(e.to_string()))
     }
 
-    /// Downloads raw bytes from a hosted Microsoft Graph image or the source's SharePoint host.
+    /// Downloads raw bytes from a hosted Microsoft Graph image, the source's SharePoint host,
+    /// or an allowlisted public Teams GIF/sticker CDN (without sending any auth token).
     pub async fn tai_bytes_url(&self, n: &Nguon, url: &str) -> Result<Vec<u8>, LoiTeams> {
+        if crate::chat::la_url_anh_cong_khai(url) {
+            let mut yc = YeuCau::get(url);
+            yc.khong_token = true;
+            yc.accept = Some("image/gif,image/webp,image/png,image/jpeg,image/*;q=0.8");
+            let res = self.gui(yc).await?;
+            if let Some(ct) = res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+            {
+                let low = ct.to_ascii_lowercase();
+                if !low.starts_with("image/") && !low.starts_with("application/octet-stream") {
+                    return Err(loi(format!("URL không phải ảnh ({ct}): {url}")));
+                }
+            }
+            return res
+                .bytes()
+                .await
+                .map(|b| b.to_vec())
+                .map_err(|e| loi(e.to_string()));
+        }
         let (muc, scope) = if url.starts_with('/') && !url.starts_with("//") {
             (url.to_string(), SCOPE_CHAT_DOC.to_string())
         } else {

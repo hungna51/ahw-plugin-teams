@@ -19,7 +19,32 @@ use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, kho_token, thu_muc_du_lieu};
 const MAX_ANH_BYTES: usize = 10 * 1024 * 1024;
 const MAX_MAN_HINH_ANH: usize = 30 * 1024 * 1024;
 const MAX_TIN_TRONG_CHUOI: usize = 500;
-const DUOI_ANH: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+const DUOI_ANH: &[&str] = &["gif", "png", "jpg", "jpeg", "webp"];
+
+fn duoi_anh_tu_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn co_ve_khong_phai_anh(bytes: &[u8]) -> bool {
+    let head = bytes
+        .iter()
+        .copied()
+        .skip_while(|b| b.is_ascii_whitespace())
+        .take(16)
+        .collect::<Vec<_>>();
+    let s = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    s.starts_with("<!doctype") || s.starts_with("<html") || s.starts_with('{')
+}
 
 struct DuLieuChiTiet<'a> {
     so_tk: &'a SoTaiKhoan,
@@ -120,8 +145,14 @@ pub(crate) async fn tai_anh_cuc_bo(
             if tong_bytes >= MAX_MAN_HINH_ANH {
                 break;
             }
-            let file = thu_muc.join(format!("{msg_key}_{ai}.{}", duoi_anh_tu_url(url)));
-            if let Ok(meta) = std::fs::metadata(&file) {
+            let default_ext = duoi_anh_tu_url(url);
+            let cached = DUOI_ANH
+                .iter()
+                .map(|ext| thu_muc.join(format!("{msg_key}_{ai}.{ext}")))
+                .find(|p| p.is_file());
+            if let Some(file) = cached
+                && let Ok(meta) = std::fs::metadata(&file)
+            {
                 let len = meta.len() as usize;
                 if len > 0 && len <= MAX_ANH_BYTES && tong_bytes + len <= MAX_MAN_HINH_ANH {
                     tong_bytes += len;
@@ -132,12 +163,14 @@ pub(crate) async fn tai_anh_cuc_bo(
             let Ok(bytes) = gc.tai_bytes_url(nguon, url).await else {
                 continue;
             };
-            if bytes.is_empty() || bytes.len() > MAX_ANH_BYTES {
+            if bytes.is_empty() || bytes.len() > MAX_ANH_BYTES || co_ve_khong_phai_anh(&bytes) {
                 continue;
             }
             if tong_bytes + bytes.len() > MAX_MAN_HINH_ANH {
                 break;
             }
+            let ext = duoi_anh_tu_bytes(&bytes).unwrap_or(default_ext);
+            let file = thu_muc.join(format!("{msg_key}_{ai}.{ext}"));
             if std::fs::write(&file, &bytes).is_ok() {
                 tong_bytes += bytes.len();
                 ds.push(file.to_string_lossy().into_owned());
