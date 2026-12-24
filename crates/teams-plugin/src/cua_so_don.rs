@@ -24,8 +24,9 @@ const TOI_DA_BYTE: u64 = 25 * 1024 * 1024;
 const TOI_DA_TEP_TIN: usize = 10;
 /// Threads of one order (G16 item 21.1).
 const TOI_DA_CHUOI: usize = 2;
-/// The reactions Teams itself offers; the set `chat-cam-xuc` sets (M19 not checked for others).
-pub const BO_CAM_XUC: [&str; 6] = ["like", "heart", "laugh", "surprised", "sad", "angry"];
+/// Minimal reaction set supported by the app: heart only.
+/// All reactions read from Teams are collapsed into `heart`, counting each person once.
+pub const BO_CAM_XUC: [&str; 1] = ["heart"];
 /// The order column that holds the thread ids, unless the setting `cot_chuoi` names others.
 const COT_CHUOI: &str = "teamsConversationMetadata";
 
@@ -144,6 +145,46 @@ fn nguoi_nhac(html: &str) -> Vec<String> {
         .collect()
 }
 
+/// Collapses all reactions on a message into a single `heart` summary,
+/// deduplicating people by `nguoi_id` (falling back to display name when id is empty).
+fn gom_ve_tim(t: &TinNhan, toi: &str) -> Vec<Value> {
+    let mut da_dem = std::collections::HashSet::new();
+    let mut nguoi = Vec::new();
+    let mut so = 0usize;
+    let mut cua_toi = false;
+    for (ci, c) in t.cam_xuc.iter().enumerate() {
+        for (pi, id) in c.nguoi_id.iter().enumerate() {
+            let ten = c.nguoi.get(pi).map(String::as_str).unwrap_or("").trim();
+            if !toi.is_empty() && id == toi {
+                cua_toi = true;
+            }
+            let khoa = if !id.is_empty() {
+                format!("id:{id}")
+            } else if !ten.is_empty() {
+                format!("name:{ten}")
+            } else {
+                format!("anon:{ci}:{pi}")
+            };
+            if da_dem.insert(khoa) {
+                so += 1;
+                if !ten.is_empty() {
+                    nguoi.push(ten.to_owned());
+                }
+            }
+        }
+    }
+    if so == 0 {
+        Vec::new()
+    } else {
+        vec![json!({
+            "loai": "heart",
+            "so": so,
+            "cua_toi": cua_toi,
+            "nguoi": nguoi,
+        })]
+    }
+}
+
 fn json_tin(t: &TinNhan, toi: &str, anh: Vec<String>) -> Value {
     let mut o = tin_json(t);
     o["anh"] = json!(anh);
@@ -151,19 +192,7 @@ fn json_tin(t: &TinNhan, toi: &str, anh: Vec<String>) -> Value {
     o["la_toi"] = json!(!toi.is_empty() && t.nguoi_id == toi);
     o["goc_id"] = json!(t.goc_id);
     o["nhac"] = json!(nguoi_nhac(&t.html));
-    o["cam_xuc"] = json!(
-        t.cam_xuc
-            .iter()
-            .map(|c| {
-                json!({
-                    "loai": c.loai,
-                    "so": c.nguoi_id.len(),
-                    "cua_toi": !toi.is_empty() && c.nguoi_id.iter().any(|i| i == toi),
-                    "nguoi": c.nguoi,
-                })
-            })
-            .collect::<Vec<_>>()
-    );
+    o["cam_xuc"] = json!(gom_ve_tim(t, toi));
     o
 }
 
@@ -508,9 +537,68 @@ async fn chat_cam_xuc(gc: &GraphClient, n: &Nguon, don: &str, o: &Map<String, Va
         .iter()
         .find(|(_, h)| h.conv_id == chuoi)
         .ok_or_else(|| format!("Đơn không có chuỗi `{chuoi}`."))?;
-    gc.dat_cam_xuc(n, h, &tin, &loai, bat)
-        .await
-        .map_err(|e| e.msg())?;
+    if bat {
+        gc.dat_cam_xuc(n, h, &tin, &loai, true)
+            .await
+            .map_err(|e| e.msg())?;
+    } else {
+        let toi = gc.tai_khoan().id.as_str();
+        let mut cua_toi_loai = Vec::new();
+        let read_ok = match gc.tai_mot_tin(n, h, &tin).await {
+            Ok(msg) => {
+                for r in msg
+                    .get("reactions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let uid = r
+                        .get("user")
+                        .and_then(|u| u.get("user"))
+                        .and_then(|u| u.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let rt = r
+                        .get("reactionType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !toi.is_empty()
+                        && uid == toi
+                        && !rt.is_empty()
+                        && !cua_toi_loai.iter().any(|x| x == rt)
+                    {
+                        cua_toi_loai.push(rt.to_owned());
+                    }
+                }
+                true
+            }
+            Err(_) => false,
+        };
+        if !read_ok {
+            gc.dat_cam_xuc(n, h, &tin, &loai, false)
+                .await
+                .map_err(|e| e.msg())?;
+        } else if !cua_toi_loai.is_empty() {
+            let mut ok = 0usize;
+            let mut first_err = None;
+            for rt in cua_toi_loai {
+                match gc.dat_cam_xuc(n, h, &tin, &rt, false).await {
+                    Ok(()) => ok += 1,
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e.msg());
+                        }
+                    }
+                }
+            }
+            if ok == 0
+                && let Some(err) = first_err
+            {
+                return Err(err);
+            }
+        }
+    }
     Ok(json!({ "lenh": "chat-cam-xuc", "tin": tin, "loai": loai, "bat": bat }))
 }
 
