@@ -430,7 +430,10 @@ pub async fn doi_token(
             .map_err(|e| LoiToken::Khac(e.to_string()))?;
         if !ma.is_success() {
             let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
-            ghi_ly_do_dang_nhap(id, ma.as_u16(), &loi);
+            // Only Microsoft answers over https; a test server must not write to the real log.
+            if ung_dung.goc.starts_with("https://") {
+                ghi_ly_do_dang_nhap(id, ma.as_u16(), &loi);
+            }
             if loi["error"].as_str() == Some("invalid_grant")
                 && let Ok(Some(nay)) = kho.doc(id)
                 && nay != refresh
