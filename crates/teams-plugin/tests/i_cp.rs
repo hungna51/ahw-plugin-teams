@@ -1,6 +1,6 @@
 //! Wait-for-reply block of `listen`: I-CP-01 to I-CP-07, and I-WF-03, from specs/plugin-teams-tests.md.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::hanh_dong::{META, act};

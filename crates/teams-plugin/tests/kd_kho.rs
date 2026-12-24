@@ -1,6 +1,6 @@
 //! KD-16 and the commands `kho trang-thai`, `kho xoa`; the `chu_y` role (spec G15 điều 10, 11).
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

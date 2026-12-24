@@ -1,7 +1,7 @@
 //! KD-09 .. KD-14, KD-20 and the command `kho dong-bo`: sync of the order store against a fake
 //! Graph (spec G15 điều 4, 5, 6, 11). Names and codes are made up.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

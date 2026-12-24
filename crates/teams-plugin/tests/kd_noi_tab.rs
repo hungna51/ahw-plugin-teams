@@ -2,7 +2,7 @@
 //! `truy_van.ids`, `truy_van.tim`, the temporary `Contains` search and the background sync.
 //! Written before the code. All names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

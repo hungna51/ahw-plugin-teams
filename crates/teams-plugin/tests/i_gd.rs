@@ -1,7 +1,7 @@
 //! I-GD-06a from specs/plugin-teams-tests.md, at the library: the people of a channel, and
 //! writing a person who is not on the site yet (task P9). The screen that uses it comes with P17.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::{FakeServer, MemStore, route};

@@ -1,6 +1,6 @@
 //! `tool chuoi-moi`: the threads that moved since a mark, for the order store's daily scan.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::hanh_dong::{act, rig, token_ok};

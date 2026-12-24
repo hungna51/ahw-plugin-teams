@@ -1,7 +1,7 @@
 //! Integration tests for row colour rules per view (spec `mau-dong-theo-che-do-xem`).
 //! All names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

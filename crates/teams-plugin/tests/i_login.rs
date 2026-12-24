@@ -1,6 +1,6 @@
 //! Sign-in tests I-TK-02 and I-TK-03 from specs/plugin-teams-tests.md.
 
-mod support;
+use crate::support;
 
 use base64::Engine;
 use serde_json::json;

@@ -1,6 +1,6 @@
 //! The per-account Graph client against the fake server (task P5; lib-level part of I-TK-11 and I-TK-12).
 
-mod support;
+use crate::support;
 
 use serde_json::json;
 use support::{FakeServer, MemStore, Rig, Route, route};

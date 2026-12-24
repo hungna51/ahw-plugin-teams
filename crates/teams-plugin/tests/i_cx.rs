@@ -3,7 +3,7 @@
 //!
 //! The SharePoint answers below are the shapes the plan assumes (G2); task T0 confirms them.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;
