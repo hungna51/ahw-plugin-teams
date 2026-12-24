@@ -123,13 +123,13 @@ Chuỗi của đơn nằm ở **cột cấu hình**: cài đặt plugin `cot_chu
 {
   "lenh": "chat-doc",
   "toi": { "id": "…", "ten": "Tài khoản AI" },
-  "bo_cam_xuc": ["like", "heart", "laugh", "surprised", "sad", "angry"],
+  "bo_cam_xuc": ["heart"],
   "chuoi": [ { "id": "c1", "kenh": "k1", "cot": "teamsConversationMetadata_x", "tin": [
     { "id": "m2", "nguoi": "Tài khoản AI", "nguoi_id": "…", "la_toi": true,
       "luc": "2026-12-15T02:00:00", "noi_dung": "đã nhận Trần Thị B", "nhac": ["Trần Thị B"],
       "anh": ["C:/…/cache/anh/7/m2_0.png"], "tep": [ { "ten": "bv.dxf", "url": "https://…" } ],
       "the": [], "goc_id": "c1",
-      "cam_xuc": [ { "loai": "like", "so": 2, "cua_toi": true, "nguoi": ["Tài khoản AI", "Trần Thị B"] } ] } ] } ]
+      "cam_xuc": [ { "loai": "heart", "so": 2, "cua_toi": true, "nguoi": ["Tài khoản AI", "Trần Thị B"] } ] } ] } ]
 }
 ```
 
@@ -138,7 +138,7 @@ Chuỗi của đơn nằm ở **cột cấu hình**: cài đặt plugin `cot_chu
 - `luc`: giờ máy, `yyyy-mm-ddThh:mm:ss`. `noi_dung`: chữ thuần của tin; chỗ @ chỉ có tên, không có `@` (Teams lưu thẻ `<at>`), nên `nhac` liệt kê tên được @ (đã giải mã HTML, như `noi_dung`) để AHW tô màu nhấn.
 - `anh`: **đường dẫn tệp trên máy** của ảnh trong tin (plugin đã tải về thư mục `cache/anh` trong thư mục dữ liệu); ảnh không tải được thì bị bỏ. `tep`: tệp đính kèm tin, `url` là địa chỉ SharePoint (chép liên kết).
 - `la_toi`: tin của chính tài khoản đang dùng (so `nguoi_id` với `toi.id`): căn phải. Tin của ứng dụng không có `nguoi_id`.
-- `cam_xuc`: nhóm theo loại biểu cảm; `so` là số người, `cua_toi` là tài khoản này đã thả, `nguoi` là tên. `loai` là đúng chữ Graph trả (một trong `bo_cam_xuc` hoặc emoji unicode do người khác thả trên Teams; AHW hiển thị được cả hai, nhưng **chỉ cho thả** các loại trong `bo_cam_xuc`, xem M19 dưới).
+- `cam_xuc`: mọi biểu cảm của tin gộp thành **một** phần tử `heart` (tin chưa có biểu cảm thì `[]`); `so` là số người, mỗi người tính một lần dù thả nhiều loại, `cua_toi` là tài khoản này đã thả, `nguoi` là tên.
 - Mỗi chuỗi đọc tới 1000 trả lời. Không có avatar: AHW vẽ chữ cái đầu (chưa có lệnh ảnh đại diện).
 
 **`chat-gui`**: vào
@@ -154,7 +154,7 @@ Chuỗi của đơn nằm ở **cột cấu hình**: cài đặt plugin `cot_chu
 - Ra: `{"lenh": "chat-gui", "chuoi": "c2", "tao_chuoi_moi": false, "tai_khoan": "Main", "canh_bao": null}`. `canh_bao` có chữ khi tin đã gửi nhưng không ghi được chuỗi mới vào đơn. Plugin **không** trả lại tin vừa gửi: AHW hiện tin ngay (lạc quan) rồi gọi `chat-doc` để chốt.
 - Gửi chậm khi có tệp lớn (tải trước rồi mới gửi): AHW dùng `timeout` dài (đề nghị 300 giây).
 
-**`chat-cam-xuc`**: vào `{"don": "7", "chuoi": "c1", "tin": "m3", "loai": "heart", "bat": true}`; `chuoi` **bắt buộc**; `bat: false` bỏ biểu cảm (mặc định `true`; kiểu khác bool thì lỗi "`bat` phải là true hoặc false"). `tin` là `id` của tin (tin gốc hay trả lời, plugin tự chọn đường dẫn). Ra `{"lenh": "chat-cam-xuc", "tin": "m3", "loai": "heart", "bat": true}`. Gọi `setReaction`/`unsetReaction` của Graph. **M19 (chưa kiểm thật, xem quyết định 59 trong `docs/decisions.md`)**: chưa biết Graph nhận emoji unicode nào, nên plugin chỉ cho **thả** 6 loại của Teams (`like`, `heart`, `laugh`, `surprised`, `sad`, `angry`, đúng `bo_cam_xuc`); loại khác thì lỗi nêu danh sách. **Bỏ** biểu cảm nhận mọi `loai` (để bỏ được cái người dùng đã thả bằng Teams). Bộ chọn A8 vì vậy chỉ hiện 6 loại; khi M19 được kiểm thật và nhận nhiều hơn, đổi hằng `BO_CAM_XUC` và chỉ `bo_cam_xuc` này thay đổi, A8 không phải sửa.
+**`chat-cam-xuc`**: vào `{"don": "7", "chuoi": "c1", "tin": "m3", "loai": "heart", "bat": true}`; `chuoi` **bắt buộc**; `bat: false` bỏ biểu cảm (mặc định `true`; kiểu khác bool thì lỗi "`bat` phải là true hoặc false"). `tin` là `id` của tin (tin gốc hay trả lời, plugin tự chọn đường dẫn). Ra `{"lenh": "chat-cam-xuc", "tin": "m3", "loai": "heart", "bat": true}`. Gọi `setReaction`/`unsetReaction` của Graph. Chỉ **thả** được `heart` (đúng `bo_cam_xuc`); loại khác thì lỗi nêu danh sách. **Bỏ** thì plugin đọc lại tin rồi gỡ **mọi** biểu cảm của tài khoản này trên tin đó, kể cả loại đã thả bằng Teams; không đọc được tin thì chỉ gỡ `loai` được gửi. Xem quyết định 60 trong `docs/decisions.md`.
 
 **`chat-thanh-vien`**: vào `{"loc": "tran", "toi_da": 5}` (cả hai không bắt buộc; `loc` bỏ dấu, không phân biệt hoa thường, khớp phần tên; `toi_da` mặc định 50, số nguyên 1 đến 200, kiểu khác thì lỗi). Ra `{"lenh": "chat-thanh-vien", "thanh_vien": [{"ten": "Trần Thị B", "email": "b@example.com", "id": "…"}]}`: **thành viên của kênh của nguồn** (G16 M4: những người trong nhóm của đơn). A8 gọi một lần khi mở khung chat rồi lọc tại chỗ khi gõ `@`; thứ tự là thứ tự của Graph. Cần quyền `ChannelMember.Read.All`; thiếu thì lỗi `Graph 403`.
 
