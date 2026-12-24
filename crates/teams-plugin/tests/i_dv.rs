@@ -376,5 +376,8 @@ fn i_dv_12_a_refused_token_pauses_the_block_until_the_account_signs_in_again() {
     )
     .unwrap();
     wait_until("delta after the sign-in", || count(&sv, DELTA) >= 1);
-    assert!(n.stderr().contains("đã đăng nhập lại"), "{}", n.stderr());
+    // The line comes after the reply, the request is counted before it.
+    wait_until("the sign-in line", || {
+        n.stderr().contains("đã đăng nhập lại")
+    });
 }
