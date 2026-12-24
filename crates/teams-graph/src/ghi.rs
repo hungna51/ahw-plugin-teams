@@ -3,7 +3,8 @@
 use crate::chat::{ten_tep_sharepoint, url_them_tep};
 use crate::don::web_cua_list;
 use crate::graph_client::{
-    GraphClient, SCOPE_CHAT_GUI, SCOPE_GHI, SCOPE_TEP_KENH, SCOPE_THANH_VIEN, YeuCau,
+    GraphClient, SCOPE_CHAT_DOC, SCOPE_CHAT_GUI, SCOPE_GHI, SCOPE_TEP_KENH, SCOPE_THANH_VIEN,
+    YeuCau,
 };
 use crate::models::{HoiThoai, LoiTeams, TepChuyen, TepDinhKem};
 use crate::nguon::Nguon;
@@ -430,6 +431,30 @@ impl GraphClient {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Reads a single message (root or reply) of a thread with its reactions.
+    pub async fn tai_mot_tin(
+        &self,
+        n: &Nguon,
+        h: &HoiThoai,
+        tin_id: &str,
+    ) -> Result<Value, LoiTeams> {
+        let goc = format!(
+            "/teams/{}/channels/{}/messages/{}",
+            self.nhom_cua_kenh(n, &h.channel_id).await?,
+            urlencoding::encode(&h.channel_id),
+            urlencoding::encode(&h.conv_id)
+        );
+        let url = if tin_id == h.conv_id {
+            goc
+        } else {
+            format!("{goc}/replies/{}", urlencoding::encode(tin_id))
+        };
+        let js = self
+            .get_json(YeuCau::get(&url).scope(SCOPE_CHAT_DOC))
+            .await?;
+        doc(&js)
     }
 
     /// Sets (`bat`) or removes the account's reaction `loai` on a message of a thread.

@@ -360,10 +360,7 @@ fn tra_loi_phan_ung() -> Vec<Route> {
 fn cs_07_chat_doc_reads_two_threads_with_reactions() {
     let (rig, sv) = start(nen(tra_loi_phan_ung()));
     let r = chay(&rig, &sv, "chat-doc", json!({"don": "7"}));
-    assert_eq!(
-        r["bo_cam_xuc"],
-        json!(["like", "heart", "laugh", "surprised", "sad", "angry"])
-    );
+    assert_eq!(r["bo_cam_xuc"], json!(["heart"]));
     let ds = r["chuoi"].as_array().unwrap();
     assert_eq!(
         ds.iter()
@@ -375,16 +372,23 @@ fn cs_07_chat_doc_reads_two_threads_with_reactions() {
     let m2 = tin.iter().find(|t| t["id"] == "m2").unwrap();
     assert_eq!(m2["la_toi"], true);
     assert_eq!(m2["nhac"], json!(["Trần Thị B"]));
-    let like = &m2["cam_xuc"][0];
+    // All reactions collapse to a single `heart` entry, counting each person once.
+    assert_eq!(m2["cam_xuc"].as_array().unwrap().len(), 1);
+    let heart = &m2["cam_xuc"][0];
     assert_eq!(
         (
-            like["loai"].clone(),
-            like["so"].clone(),
-            like["cua_toi"].clone()
+            heart["loai"].clone(),
+            heart["so"].clone(),
+            heart["cua_toi"].clone(),
+            heart["nguoi"].clone()
         ),
-        (json!("like"), json!(2), json!(true))
+        (
+            json!("heart"),
+            json!(2),
+            json!(true),
+            json!(["Tài khoản AI", "Trần Thị B"])
+        )
     );
-    assert_eq!(m2["cam_xuc"][1]["cua_toi"], false);
     assert_eq!(
         tin.iter().find(|t| t["id"] == "m3").unwrap()["la_toi"],
         false
@@ -492,53 +496,64 @@ fn cs_09_chat_gui_mentions_files_and_limits() {
 
 #[test]
 fn cs_10_reactions_set_and_unset() {
-    let (rig, sv) = start(nen(tra_loi_phan_ung()));
-    chay(
+    let mut m3_multi = tin("m3", "3", "aad-b", "Trần Thị B", "<p>ok</p>");
+    m3_multi["reactions"] = json!([
+        {"reactionType": "👍", "user": {"user": {"id": "id-ai", "displayName": "Tài khoản AI"}}},
+        {"reactionType": "😆", "user": {"user": {"id": "id-ai", "displayName": "Tài khoản AI"}}},
+        {"reactionType": "heart", "user": {"user": {"id": "aad-b", "displayName": "Trần Thị B"}}},
+    ]);
+    let mut extra = tra_loi_phan_ung();
+    extra.insert(
+        0,
+        route(
+            "GET /v1.0/teams/g1/channels/k1/messages/c1/replies/m3",
+            "200 OK",
+            m3_multi,
+        ),
+    );
+    let (rig, sv) = start(nen(extra));
+    // Only `heart` can be set.
+    let err = loi(
         &rig,
         &sv,
         "chat-cam-xuc",
         json!({"don": "7", "chuoi": "c1", "tin": "c1", "loai": "like"}),
     );
-    let p = yeu_cau(
-        &sv,
-        "POST /v1.0/teams/g1/channels/k1/messages/c1/setReaction",
-    );
-    assert_eq!(than(&p[0]), json!({"reactionType": "👍"}));
+    assert!(err.contains("like") && err.contains("heart"), "{err}");
     chay(
         &rig,
         &sv,
         "chat-cam-xuc",
         json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "heart"}),
     );
-    assert_eq!(
-        yeu_cau(
-            &sv,
-            "POST /v1.0/teams/g1/channels/k1/messages/c1/replies/m3/setReaction"
-        )
-        .len(),
-        1
+    let p = yeu_cau(
+        &sv,
+        "POST /v1.0/teams/g1/channels/k1/messages/c1/replies/m3/setReaction",
     );
+    assert_eq!(p.len(), 1);
+    assert_eq!(than(&p[0]), json!({"reactionType": "❤️"}));
+    // Unsetting removes ALL reactions owned by the current account on that message.
     chay(
         &rig,
         &sv,
         "chat-cam-xuc",
-        json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "😀", "bat": false}),
+        json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "heart", "bat": false}),
     );
-    assert_eq!(
-        yeu_cau(
-            &sv,
-            "POST /v1.0/teams/g1/channels/k1/messages/c1/replies/m3/unsetReaction"
-        )
-        .len(),
-        1
+    let u = yeu_cau(
+        &sv,
+        "POST /v1.0/teams/g1/channels/k1/messages/c1/replies/m3/unsetReaction",
     );
+    assert_eq!(u.len(), 2);
+    let bodies: Vec<Value> = u.iter().map(|r| than(r)).collect();
+    assert!(bodies.contains(&json!({"reactionType": "👍"})));
+    assert!(bodies.contains(&json!({"reactionType": "😆"})));
     let e = loi(
         &rig,
         &sv,
         "chat-cam-xuc",
         json!({"don": "7", "chuoi": "c1", "tin": "m3", "loai": "😀"}),
     );
-    assert!(e.contains("like, heart"), "{e}");
+    assert!(e.contains("heart"), "{e}");
 }
 
 #[test]
