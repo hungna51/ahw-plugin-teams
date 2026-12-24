@@ -338,7 +338,17 @@ impl SoTaiKhoan {
 pub enum LoiToken {
     /// No usable refresh token: the user must sign in again.
     CanDangNhapLai,
+    /// The sign-in server did not answer: the text is ready to show.
+    MatMang(String),
     Khac(String),
+}
+
+/// No answer from the sign-in server. The address holds the tenant and says nothing to the user.
+fn mat_mang(e: reqwest::Error) -> LoiToken {
+    LoiToken::MatMang(format!(
+        "Không kết nối được máy chủ đăng nhập Microsoft: {}",
+        e.without_url()
+    ))
 }
 
 /// What the token endpoint needs besides the account.
@@ -417,17 +427,9 @@ pub async fn doi_token(
             ("refresh_token", refresh.as_str()),
             ("scope", scope),
         ];
-        let tra = http
-            .post(&url)
-            .form(&form)
-            .send()
-            .await
-            .map_err(|e| LoiToken::Khac(e.to_string()))?;
+        let tra = http.post(&url).form(&form).send().await.map_err(mat_mang)?;
         let ma = tra.status();
-        let than = tra
-            .text()
-            .await
-            .map_err(|e| LoiToken::Khac(e.to_string()))?;
+        let than = tra.text().await.map_err(mat_mang)?;
         if !ma.is_success() {
             let loi = serde_json::from_str::<serde_json::Value>(&than).unwrap_or_default();
             // Only Microsoft answers over https; a test server must not write to the real log.

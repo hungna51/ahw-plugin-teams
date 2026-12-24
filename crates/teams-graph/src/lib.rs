@@ -22,6 +22,7 @@ pub mod kho_dong_bo;
 pub mod loc;
 pub mod models;
 pub mod nguon;
+pub mod nho_tam;
 pub mod parse_graph;
 pub mod quy_tac_mau;
 pub mod song_song;

@@ -47,7 +47,7 @@ fn guid_tu_etag(etag: &str) -> Option<String> {
 }
 
 /// A member of the source's channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThanhVien {
     pub ten: String,
     /// Entra user id, for an @mention.
@@ -167,6 +167,23 @@ pub fn reaction_unicode(loai: &str) -> &str {
 impl GraphClient {
     /// Members of the source's channel. Needs `ChannelMember.Read.All`, which an admin grants.
     pub async fn thanh_vien_kenh(&self, n: &Nguon) -> Result<Vec<ThanhVien>, LoiTeams> {
+        self.thanh_vien_kenh_trong(n, crate::nho_tam::GIAY_NGAN)
+            .await
+    }
+
+    /// As `thanh_vien_kenh`; an answer remembered for under `giay` seconds is used again.
+    pub async fn thanh_vien_kenh_trong(
+        &self,
+        n: &Nguon,
+        giay: u64,
+    ) -> Result<Vec<ThanhVien>, LoiTeams> {
+        let khoa = format!("thanh-vien-{}-{}", n.nhom_id, n.kenh_id);
+        if let Some(ds) = self
+            .nho_doc(&khoa, giay)
+            .and_then(|v| serde_json::from_value(v).ok())
+        {
+            return Ok(ds);
+        }
         let url = format!(
             "/teams/{}/channels/{}/members",
             n.nhom_id,
@@ -188,6 +205,7 @@ impl GraphClient {
                 }
             }
         }
+        self.nho_ghi(&khoa, &json!(ds));
         Ok(ds)
     }
 

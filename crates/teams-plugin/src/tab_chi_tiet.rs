@@ -120,17 +120,49 @@ fn duoi_anh_tu_url(url: &str) -> &'static str {
         .unwrap_or("png")
 }
 
+/// Where the pictures of an order's messages go when the app names no folder.
+pub(crate) fn thu_muc_anh(data_dir: &Path, don_id: &str) -> PathBuf {
+    data_dir.join("cache").join("anh").join(ten_an_toan(don_id))
+}
+
+/// The pictures of one message.
+#[derive(Clone, Default)]
+pub(crate) struct AnhTin {
+    /// Paths of those on this computer.
+    pub co: Vec<String>,
+    /// `(url, path to save to)` of those not downloaded yet.
+    pub thieu: Vec<(String, String)>,
+}
+
+/// Writes a picture to `dich`, with the extension its bytes call for. Bytes that are no picture
+/// are refused.
+pub(crate) fn ghi_anh(dich: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    if bytes.is_empty() || co_ve_khong_phai_anh(bytes) {
+        return Err("Teams không trả về ảnh".into());
+    }
+    if bytes.len() > MAX_ANH_BYTES {
+        return Err("Ảnh lớn hơn 10 MB".into());
+    }
+    let file = match duoi_anh_tu_bytes(bytes) {
+        Some(ext) => dich.with_extension(ext),
+        None => dich.to_path_buf(),
+    };
+    teams_graph::nho_tam::ghi_nguyen(&file, bytes)
+        .map_err(|e| format!("Không ghi được `{}`: {e}", file.display()))?;
+    Ok(file)
+}
+
+/// The pictures of the messages, kept in `thu_muc`. With `tai` the missing ones are downloaded;
+/// else they are only named.
 pub(crate) async fn tai_anh_cuc_bo(
     gc: &GraphClient,
     nguon: &Nguon,
-    data_dir: &Path,
-    don_id: &str,
+    thu_muc: &Path,
     tin: &[TinNhan],
-) -> Vec<Vec<String>> {
-    let thu_muc = data_dir.join("cache").join("anh").join(ten_an_toan(don_id));
-    let _ = std::fs::create_dir_all(&thu_muc);
+    tai: bool,
+) -> Vec<AnhTin> {
     let mut tong_bytes = 0usize;
-    let mut kq = vec![Vec::new(); tin.len()];
+    let mut kq = vec![AnhTin::default(); tin.len()];
     let start = tin.len().saturating_sub(MAX_TIN_TRONG_CHUOI);
 
     for mi in (start..tin.len()).rev() {
@@ -140,7 +172,7 @@ pub(crate) async fn tai_anh_cuc_bo(
         } else {
             ten_an_toan(&t.id)
         };
-        let mut ds = Vec::new();
+        let mut ds = AnhTin::default();
         for (ai, url) in t.anh.iter().enumerate() {
             if tong_bytes >= MAX_MAN_HINH_ANH {
                 break;
@@ -156,24 +188,25 @@ pub(crate) async fn tai_anh_cuc_bo(
                 let len = meta.len() as usize;
                 if len > 0 && len <= MAX_ANH_BYTES && tong_bytes + len <= MAX_MAN_HINH_ANH {
                     tong_bytes += len;
-                    ds.push(file.to_string_lossy().into_owned());
+                    ds.co.push(file.to_string_lossy().into_owned());
                     continue;
                 }
+            }
+            let dich = thu_muc.join(format!("{msg_key}_{ai}.{default_ext}"));
+            if !tai {
+                ds.thieu
+                    .push((url.clone(), dich.to_string_lossy().into_owned()));
+                continue;
             }
             let Ok(bytes) = gc.tai_bytes_url(nguon, url).await else {
                 continue;
             };
-            if bytes.is_empty() || bytes.len() > MAX_ANH_BYTES || co_ve_khong_phai_anh(&bytes) {
-                continue;
-            }
-            if tong_bytes + bytes.len() > MAX_MAN_HINH_ANH {
+            if tong_bytes + bytes.len() > MAX_MAN_HINH_ANH && bytes.len() <= MAX_ANH_BYTES {
                 break;
             }
-            let ext = duoi_anh_tu_bytes(&bytes).unwrap_or(default_ext);
-            let file = thu_muc.join(format!("{msg_key}_{ai}.{ext}"));
-            if std::fs::write(&file, &bytes).is_ok() {
+            if let Ok(file) = ghi_anh(&dich, &bytes) {
                 tong_bytes += bytes.len();
-                ds.push(file.to_string_lossy().into_owned());
+                ds.co.push(file.to_string_lossy().into_owned());
             }
         }
         kq[mi] = ds;
@@ -824,8 +857,9 @@ pub fn chay(args: &[&str]) -> Result<Value, String> {
         .map_err(|e| e.msg());
     let (tin, anh_cuc_bo, chuoi_err) = match rt.block_on(gc.tai_chuoi(nguon, &don)) {
         Ok(ds) => {
-            let anh = rt.block_on(tai_anh_cuc_bo(&gc, nguon, &data_dir, don_id, &ds));
-            (ds, anh, None)
+            let noi = thu_muc_anh(&data_dir, don_id);
+            let anh = rt.block_on(tai_anh_cuc_bo(&gc, nguon, &noi, &ds, true));
+            (ds, anh.into_iter().map(|a| a.co).collect(), None)
         }
         Err(e) => (Vec::new(), Vec::new(), Some(e.msg())),
     };

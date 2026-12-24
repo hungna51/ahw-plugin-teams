@@ -65,6 +65,7 @@ Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `Ren
 ```json
 {
   "view": "bang_don",
+  "tai_khoan_id": "id tài khoản đã đọc (AHW lưu bản xem theo tài khoản)",
   "nguon": "Đơn hàng",
   "che_do_xem": "ALL",
   "ap_dung": { "nhom": [], "sap_xep": null, "loc": {} },

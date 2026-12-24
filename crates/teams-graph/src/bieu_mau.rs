@@ -491,15 +491,15 @@ pub async fn bieu_mau_tai(
             gc.get_json(yc).await
         }
     };
-    let loai = doc(format!(
-        "{goc}/contenttypes?$select=Name,ClientFormCustomFormatter"
-    ))
-    .await?;
-    let cot = doc(format!(
-        "{goc}/fields?$filter=Hidden%20eq%20false&$select=InternalName,Title,TypeAsString,ReadOnlyField,CustomFormatter,Required,RichText,DisplayFormat,AllowMultipleValues,Choices"
-    ))
-    .await?;
-    let mo_ta = dung_mo_ta(&loai, &cot);
+    let (loai, cot) = tokio::join!(
+        doc(format!(
+            "{goc}/contenttypes?$select=Name,ClientFormCustomFormatter"
+        )),
+        doc(format!(
+            "{goc}/fields?$filter=Hidden%20eq%20false&$select=InternalName,Title,TypeAsString,ReadOnlyField,CustomFormatter,Required,RichText,DisplayFormat,AllowMultipleValues,Choices"
+        ))
+    );
+    let mo_ta = dung_mo_ta(&loai?, &cot?);
     // The memory is a help: a folder that cannot be written costs one more read next time.
     if let Ok(s) = serde_json::to_string(&Nho {
         luc: bg,

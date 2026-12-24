@@ -697,54 +697,80 @@ async fn doc_kenh_nguon(
 /// to an old one, an edit. Teams lists the thread that moved last first, so only the first pages are
 /// read. An answer that may be incomplete is an error: the caller moves its mark on this.
 pub(crate) async fn chuoi_moi(gc: &GraphClient, kenh: &[String], tu: i64) -> Kq<Vec<Value>> {
-    const TRANG: usize = 200;
     let cac = nap_tat_ca_kenh(gc).await?;
     let mut ra = Vec::new();
     for ten in kenh {
         let (nhom_id, kenh_id) = cac.tim(ten)?;
-        let mut url = Some(format!(
-            "/teams/{}/channels/{}/messages?$top=50&$expand=replies",
-            urlencoding::encode(&nhom_id),
-            urlencoding::encode(&kenh_id)
-        ));
-        let mut trang = 0;
-        while let Some(u) = url.take() {
-            trang += 1;
-            if trang > TRANG {
-                return Err(LoiTeams::ThongThuong(format!(
-                    "Kênh `{ten}` có quá nhiều chuỗi mới, hãy lùi mốc lại gần hơn"
-                )));
-            }
-            let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;
-            let v: Value = serde_json::from_str(&raw).unwrap_or_default();
-            let ds = (v["value"].as_array())
-                .ok_or_else(|| LoiTeams::TamThoi(format!("Kênh `{ten}` trả lời không đọc được")))?;
-            let mut co_moi = false;
-            for th in ds {
-                let tra_loi = th["replies"].as_array().into_iter().flatten();
-                let cuoi = std::iter::once(th)
-                    .chain(tra_loi)
-                    .flat_map(|m| [&m["createdDateTime"], &m["lastModifiedDateTime"]])
-                    .filter_map(|x| x.as_str().and_then(moc_ms))
-                    .max();
-                let moi = cuoi.is_some_and(|ms| ms > tu);
-                co_moi |= moi;
-                // Not every reply came along: the unread ones may be the new ones.
-                if moi || th[concat!("replies", "@odata.nextLink")].is_string() {
-                    ra.push(serde_json::json!({
-                        "kenh": ten,
-                        "goc": th["id"],
-                        "don": crate::tab_auto::ma_chu_de_tu_tin(th),
-                    }));
-                }
-            }
-            // A whole page with nothing new ends the look back.
-            if co_moi {
-                url = v["@odata.nextLink"].as_str().map(str::to_owned);
-            }
-        }
+        let (ds, _) = chuoi_moi_cua_kenh(gc, &nhom_id, &kenh_id, ten, Some(tu), 50).await?;
+        ra.extend(ds.iter().map(|th| {
+            serde_json::json!({
+                "kenh": ten,
+                "goc": th["id"],
+                "don": crate::tab_auto::ma_chu_de_tu_tin(th),
+            })
+        }));
     }
     Ok(ra)
+}
+
+/// The threads of one channel that moved after `tu`, as Graph gives them, and the newest time
+/// Teams wrote on any of them; `top` threads a page. Without `tu` only that time is read, from the
+/// first page.
+pub(crate) async fn chuoi_moi_cua_kenh(
+    gc: &GraphClient,
+    nhom_id: &str,
+    kenh_id: &str,
+    ten: &str,
+    tu: Option<i64>,
+    top: usize,
+) -> Kq<(Vec<Value>, Option<i64>)> {
+    const TRANG: usize = 200;
+    let mut ra = Vec::new();
+    let mut moc = tu;
+    let mut url = Some(format!(
+        "/teams/{}/channels/{}/messages?$top={top}&$expand=replies",
+        urlencoding::encode(nhom_id),
+        urlencoding::encode(kenh_id)
+    ));
+    let mut trang = 0;
+    while let Some(u) = url.take() {
+        trang += 1;
+        if trang > TRANG {
+            return Err(LoiTeams::ThongThuong(format!(
+                "Kênh `{ten}` có quá nhiều chuỗi mới, hãy lùi mốc lại gần hơn"
+            )));
+        }
+        let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;
+        let mut v: Value = serde_json::from_str(&raw).unwrap_or_default();
+        let sau = v["@odata.nextLink"].as_str().map(str::to_owned);
+        let Value::Array(ds) = v["value"].take() else {
+            return Err(LoiTeams::TamThoi(format!(
+                "Kênh `{ten}` trả lời không đọc được"
+            )));
+        };
+        let mut co_moi = false;
+        for th in ds {
+            let tra_loi = th["replies"].as_array().into_iter().flatten();
+            let cuoi = std::iter::once(&th)
+                .chain(tra_loi)
+                .flat_map(|m| [&m["createdDateTime"], &m["lastModifiedDateTime"]])
+                .filter_map(|x| x.as_str().and_then(moc_ms))
+                .max();
+            moc = moc.max(cuoi);
+            let Some(tu) = tu else { continue };
+            let moi = cuoi.is_some_and(|ms| ms > tu);
+            co_moi |= moi;
+            // Not every reply came along: the unread ones may be the new ones.
+            if moi || th[concat!("replies", "@odata.nextLink")].is_string() {
+                ra.push(th);
+            }
+        }
+        // A whole page with nothing new ends the look back.
+        if co_moi {
+            url = sau;
+        }
+    }
+    Ok((ra, moc))
 }
 
 /// Already a forwarded message: forwarding it again would loop.

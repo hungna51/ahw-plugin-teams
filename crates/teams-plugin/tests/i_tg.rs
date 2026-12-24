@@ -488,3 +488,18 @@ fn i_tg_14_hiding_takes_the_tag_the_name_finds_not_the_exact_spelling() {
     assert!(v["thong_bao"].as_str().unwrap().contains("ẩn"), "{v}");
     assert_eq!(v["an"], json!(["Quá hạn"]));
 }
+
+#[test]
+fn i_tg_13_one_cause_for_every_count_is_said_once() {
+    let hong = json!({"error": {"code": "-1", "message": {"value": "danh sách bận"}}});
+    let (sv, rig) = start(vec![route(RENDER, "400 Bad Request", hong)]);
+    let v = tag(&rig, &sv, json!({"thao_tac": "dem", "che_do_xem": "ALL"}));
+    assert!(v["dem"].as_object().unwrap().values().all(Value::is_null));
+    let g = v["ghi_chu"].as_array().unwrap();
+    assert_eq!(g.len(), 1, "{g:?}");
+    assert!(
+        g[0].as_str()
+            .unwrap()
+            .starts_with("Không đếm được các tag: ")
+    );
+}
