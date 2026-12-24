@@ -1,6 +1,6 @@
 //! Write actions I-HD-06..10 and I-WF-05, 06, 08 from specs/plugin-teams-tests.md.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::hanh_dong::{act, both_fail, rig, routes, token_ok};

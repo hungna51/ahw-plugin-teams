@@ -2,7 +2,7 @@
 //! SharePoint as CAML; the plugin sends column definitions, rows, group rows and a cursor.
 //! Written before the code. All names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

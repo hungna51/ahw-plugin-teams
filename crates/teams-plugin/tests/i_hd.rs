@@ -1,7 +1,7 @@
 //! Read actions I-HD-01..05 and I-WF-01, 02, 04, 07 from specs/plugin-teams-tests.md,
 //! plus I-TK-11 and I-TK-12 on a real action. Every case runs as a block and as a tool.
 
-mod support;
+use crate::support;
 
 use serde_json::json;
 use support::hanh_dong::{act, act_block, both, both_fail, rig, routes, token_ok};

@@ -2,7 +2,7 @@
 //! The table is `docs/specs/G13-bieu-mau-chi-tiet/tests.md` of the AHW repo. All names, hosts
 //! and ids here are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};

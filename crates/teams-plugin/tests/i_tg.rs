@@ -1,7 +1,7 @@
 //! I-TG-* (`specs/g14v2-b6-tests.md`): the quick-filter tags of the Orders tab. Written before
 //! the code. All names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

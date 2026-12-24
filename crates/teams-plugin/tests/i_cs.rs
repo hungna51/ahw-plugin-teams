@@ -1,7 +1,7 @@
 //! CS-01..CS-12 (`specs/g16-b7-tests.md`): the commands of the order window,
 //! `teams-plugin tab cua-so-don <lenh>`. Fake server only; all names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

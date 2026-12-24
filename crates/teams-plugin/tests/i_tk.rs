@@ -1,7 +1,7 @@
 //! Account tests I-TK-04, 05, 06, 08, 10 from specs/plugin-teams-tests.md.
 //! They run the real executable against a file-backed token store in a temp folder.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::fs;

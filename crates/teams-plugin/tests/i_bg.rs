@@ -3,7 +3,7 @@
 //! hosts and ids here are invented; dates are in 2000 and 2099 so the day the test runs does
 //! not matter.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

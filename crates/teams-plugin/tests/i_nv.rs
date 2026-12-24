@@ -1,7 +1,7 @@
 //! `tab nhan-viec`: the read-only feed AHW takes orders from. Tags of the AI account with the
 //! sender's id, orders whose assignee became the AI account and who set it. Never writes.
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::process::Stdio;

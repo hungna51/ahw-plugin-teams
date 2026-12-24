@@ -1,6 +1,6 @@
 //! Input block of `listen`: I-DV-00 to I-DV-12 from specs/plugin-teams-tests.md.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::nghe::{DELTA, Nghe, count, delta_rounds, don, giay, khoi_nguon, server, wait_until};

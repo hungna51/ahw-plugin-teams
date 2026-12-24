@@ -1,6 +1,6 @@
 //! Completed-orders warehouse tab tests (`I-GD-07` from `specs/plugin-teams-tests.md`).
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::fs;

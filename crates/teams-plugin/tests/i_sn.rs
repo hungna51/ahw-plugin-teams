@@ -1,7 +1,7 @@
 //! I-SN-* (`specs/g14v2-b6-tests.md`): `tab sua-nhieu` writes one set of fields to many orders.
 //! Written before the code. All names, hosts and ids are invented.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::io::Write;

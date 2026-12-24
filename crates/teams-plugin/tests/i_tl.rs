@@ -1,6 +1,6 @@
 //! Setup tab tests (`I-GD-08` from `specs/plugin-teams-tests.md`).
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use std::fs;

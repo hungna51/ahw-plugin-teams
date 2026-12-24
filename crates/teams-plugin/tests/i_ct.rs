@@ -1,7 +1,7 @@
 //! `tab auto`, rules that forward new messages: files, tags, original time, catching up, no
 //! doubles, one failed message does not stop the others (spec `chuyen-tin-tep-va-tag`).
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::process::Stdio;
