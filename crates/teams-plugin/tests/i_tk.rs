@@ -414,6 +414,9 @@ fn i_tk_03_them_validates_config_duplicates_and_returns_without_pipe_hang() {
         "200 OK",
         json!({"access_token": "ACC", "refresh_token": "R2", "expires_in": 3600}),
     )]);
+    // The sign-in gives up after this long. A command held by its pipes answers only then; one
+    // that is merely slow (it starts PowerShell: 10 s seen on a busy CI machine) answers sooner.
+    let sign_in = std::time::Duration::from_secs(20);
     let started = std::time::Instant::now();
     let mut cmd = rig.command();
     cmd.args(["tab", "tai-khoan", "them"])
@@ -421,7 +424,10 @@ fn i_tk_03_them_validates_config_duplicates_and_returns_without_pipe_hang() {
         .env("AHW_SETTING_CLIENT_ID", "client")
         .env("AHW_TEAMS_LOGIN_URL", &sv_auth.url)
         .env("AHW_TEAMS_NO_BROWSER", "1")
-        .env("AHW_TEAMS_LOGIN_TIMEOUT_MS", "6000")
+        .env(
+            "AHW_TEAMS_LOGIN_TIMEOUT_MS",
+            sign_in.as_millis().to_string(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -440,7 +446,7 @@ fn i_tk_03_them_validates_config_duplicates_and_returns_without_pipe_hang() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(3000),
+        elapsed < sign_in,
         "them blocked on login pipe inheritance ({elapsed:?})"
     );
     let screen: Value = serde_json::from_slice(&out.stdout).unwrap();
