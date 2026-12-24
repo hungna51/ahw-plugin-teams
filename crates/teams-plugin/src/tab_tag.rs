@@ -123,6 +123,8 @@ fn dem(
         .collect();
     let kq = rt.block_on(chay_song_song(fs, 8));
     let mut ra = Map::new();
+    // One cause for all of them is said once.
+    let mut loi: Vec<(&String, String)> = Vec::new();
     for (t, k) in hien.iter().zip(kq) {
         let v = match k {
             Ok(tr) => match tr.tong {
@@ -135,11 +137,19 @@ fn dem(
                 }
             },
             Err(e) => {
-                ghi_chu.push(format!("Tag `{}`: {e}", t.ten));
+                loi.push((&t.ten, e));
                 Value::Null
             }
         };
         ra.insert(t.ten.clone(), v);
+    }
+    if let [mot, con @ ..] = &loi[..]
+        && !con.is_empty()
+        && con.iter().all(|(_, e)| e == &mot.1)
+    {
+        ghi_chu.push(format!("Không đếm được các tag: {}", mot.1));
+    } else {
+        ghi_chu.extend(loi.iter().map(|(t, e)| format!("Tag `{t}`: {e}")));
     }
     Ok((ra, ghi_chu))
 }

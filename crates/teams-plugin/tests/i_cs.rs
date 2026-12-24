@@ -11,7 +11,8 @@ use support::{FakeServer, Rig, Route, route};
 
 const FIELDS: &str = "GET /sites/A/_api/web/lists(guid'l1')/fields";
 const CONTENTTYPES: &str = "GET /sites/A/_api/web/lists(guid'l1')/contenttypes";
-const QUYEN: &str = "GET /sites/A/_api/web/lists(guid'l1')/items(7)/effectiveBasePermissions";
+pub(crate) const QUYEN: &str =
+    "GET /sites/A/_api/web/lists(guid'l1')/items(7)/effectiveBasePermissions";
 const META2: &str = r#"{"v1":[{"conversationId":"c1","channelId":"k1","teamId":"internal-1"},{"conversationId":"c2","channelId":"k1","teamId":"internal-1"}]}"#;
 
 fn rest_cot() -> Vec<Route> {
@@ -39,14 +40,14 @@ fn rest_cot() -> Vec<Route> {
     ]
 }
 
-fn tin(id: &str, gio: &str, id_nguoi: &str, ai: &str, html: &str) -> Value {
+pub(crate) fn tin(id: &str, gio: &str, id_nguoi: &str, ai: &str, html: &str) -> Value {
     json!({"id": id, "messageType": "message", "createdDateTime": format!("2026-12-15T0{gio}:00:00Z"),
         "from": {"user": {"id": id_nguoi, "displayName": ai}},
         "body": {"contentType": "html", "content": html}, "attachments": [], "reactions": []})
 }
 
 /// Order 7 with two threads in the Teams column, plus the write side the window needs.
-fn nen(them: Vec<Route>) -> Vec<Route> {
+pub(crate) fn nen(them: Vec<Route>) -> Vec<Route> {
     let mut r = them;
     let mut muc7 = support::hanh_dong::item(7);
     muc7["fields"]["teamsConversationMetadata_x"] = json!(META2);
@@ -96,11 +97,17 @@ fn nen(them: Vec<Route>) -> Vec<Route> {
     r
 }
 
-fn start(r: Vec<Route>) -> (Rig, FakeServer) {
+pub(crate) fn start(r: Vec<Route>) -> (Rig, FakeServer) {
     support::hanh_dong::rig(r)
 }
 
-fn chay_raw(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: &Value, env: &[(&str, &str)]) -> Output {
+pub(crate) fn chay_raw(
+    rig: &Rig,
+    sv: &FakeServer,
+    lenh: &str,
+    stdin: &Value,
+    env: &[(&str, &str)],
+) -> Output {
     let mut child = rig
         .command()
         .envs(env.iter().copied())
@@ -132,7 +139,7 @@ fn chay_raw(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: &Value, env: &[(&str,
     out
 }
 
-fn chay(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: Value) -> Value {
+pub(crate) fn chay(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: Value) -> Value {
     let out = chay_raw(rig, sv, lenh, &stdin, &[]);
     assert!(
         out.status.success(),
@@ -142,13 +149,13 @@ fn chay(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: Value) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-fn loi(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: Value) -> String {
+pub(crate) fn loi(rig: &Rig, sv: &FakeServer, lenh: &str, stdin: Value) -> String {
     let out = chay_raw(rig, sv, lenh, &stdin, &[]);
     assert!(!out.status.success(), "{lenh} should fail");
     String::from_utf8_lossy(&out.stderr).to_string()
 }
 
-fn yeu_cau(sv: &FakeServer, dau: &str) -> Vec<String> {
+pub(crate) fn yeu_cau(sv: &FakeServer, dau: &str) -> Vec<String> {
     sv.requests()
         .into_iter()
         .filter(|r| r.starts_with(dau))
@@ -159,7 +166,7 @@ fn than(yc: &str) -> Value {
     serde_json::from_str(yc.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null)
 }
 
-fn truong<'a>(r: &'a Value, ten: &str) -> &'a Value {
+pub(crate) fn truong<'a>(r: &'a Value, ten: &str) -> &'a Value {
     r["form"]["groups"]
         .as_array()
         .unwrap()
@@ -319,7 +326,7 @@ fn cs_06_tep_xoa_deletes_by_name() {
     assert!(loi(&rig, &sv, "tep-xoa", json!({"don": "7"})).contains("`ten`"));
 }
 
-fn tra_loi_phan_ung() -> Vec<Route> {
+pub(crate) fn tra_loi_phan_ung() -> Vec<Route> {
     let mut m2 = tin(
         "m2",
         "2",

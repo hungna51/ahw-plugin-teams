@@ -7,7 +7,8 @@ use crate::parse_graph::{doc_loi_graph, thieu_quyen, trang_sau};
 use crate::tai_khoan::{LoiToken, TaiKhoan, TokenStore, doi_token};
 use reqwest::{Client, Method, StatusCode};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const SCOPE_CHINH: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All TeamsTab.Read.All Sites.Read.All";
@@ -137,6 +138,10 @@ pub struct GraphClient {
     tai_khoan: TaiKhoan,
     /// Access token and its expiry, per scope string.
     token: Mutex<HashMap<String, (String, Instant)>>,
+    /// One refresh per scope at a time, so requests sent together ask for a token once.
+    dang_xin: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Where answers that rarely change are remembered (`nho_tam`); `None` remembers nothing.
+    pub(crate) nho: Option<PathBuf>,
 }
 
 impl GraphClient {
@@ -163,6 +168,8 @@ impl GraphClient {
             kho,
             tai_khoan,
             token: Mutex::default(),
+            dang_xin: Mutex::default(),
+            nho: None,
         })
     }
 
@@ -170,15 +177,41 @@ impl GraphClient {
         &self.tai_khoan
     }
 
-    fn bo_token(&self, scope: &str) -> bool {
-        self.token.lock().unwrap().remove(scope).is_some()
+    /// Drops the token a request was refused with, unless another request renewed it meanwhile.
+    fn bo_token(&self, scope: &str, da_dung: &str) {
+        let mut so = self.token.lock().unwrap();
+        if so.get(scope).is_some_and(|(acc, _)| acc == da_dung) {
+            so.remove(scope);
+        }
+    }
+
+    fn access_con_han(&self, scope: &str) -> Option<String> {
+        let so = self.token.lock().unwrap();
+        so.get(scope)
+            .filter(|(_, het)| Instant::now() < *het)
+            .map(|(acc, _)| acc.clone())
+    }
+
+    /// Gets the token of `scope` ready while other requests run. An error shows on the request
+    /// that needs it.
+    pub async fn lay_san_quyen(&self, scope: &str) {
+        let _ = self.lay_access(scope).await;
     }
 
     async fn lay_access(&self, scope: &str) -> Result<String, LoiTeams> {
-        if let Some((acc, het)) = self.token.lock().unwrap().get(scope)
-            && Instant::now() < *het
-        {
-            return Ok(acc.clone());
+        if let Some(acc) = self.access_con_han(scope) {
+            return Ok(acc);
+        }
+        let khoa = self
+            .dang_xin
+            .lock()
+            .unwrap()
+            .entry(scope.to_string())
+            .or_default()
+            .clone();
+        let _giu = khoa.lock().await;
+        if let Some(acc) = self.access_con_han(scope) {
+            return Ok(acc);
         }
         let moi = doi_token(
             &self.http,
@@ -190,6 +223,7 @@ impl GraphClient {
         .await
         .map_err(|e| match e {
             LoiToken::CanDangNhapLai => LoiTeams::CanDangNhapLai(self.tai_khoan.nhan.clone()),
+            LoiToken::MatMang(s) => LoiTeams::TamThoi(s),
             LoiToken::Khac(s) => LoiTeams::TamThoi(format!(
                 "Không lấy được quyền `{scope}` cho tài khoản `{}`: {s}",
                 self.tai_khoan.nhan
@@ -228,8 +262,10 @@ impl GraphClient {
         let res = loop {
             let dung_lai = !yc.khong_token && self.token.lock().unwrap().contains_key(yc.scope);
             let mut req = self.http.request(yc.method.clone(), &url);
+            let mut access = String::new();
             if !yc.khong_token {
-                req = req.bearer_auth(self.lay_access(yc.scope).await?);
+                access = self.lay_access(yc.scope).await?;
+                req = req.bearer_auth(&access);
             }
             if let Some(s) = yc.timeout_giay {
                 req = req.timeout(Duration::from_secs(s));
@@ -264,7 +300,8 @@ impl GraphClient {
                 res.status(),
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
             );
-            if lan == 0 && dung_lai && tu_choi && self.bo_token(yc.scope) {
+            if lan == 0 && dung_lai && tu_choi {
+                self.bo_token(yc.scope, &access);
                 lan += 1;
                 continue;
             }
@@ -306,6 +343,62 @@ impl GraphClient {
             ma.as_u16(),
             doc_loi_graph(&than, ly_do)
         )))
+    }
+
+    /// Downloads to `dich`, whole or not at all: the bytes go to a file next to it, which takes
+    /// its name at the end. `None` when there are more than `toi_da` bytes. Gives the size, which
+    /// must be `dung` when the caller knows it.
+    pub async fn tai_ve(
+        &self,
+        mut yc: YeuCau<'_>,
+        dich: &Path,
+        toi_da: u64,
+        dung: Option<u64>,
+    ) -> Result<Option<u64>, LoiTeams> {
+        use tokio::io::AsyncWriteExt;
+        let loi_ghi = |e: std::io::Error| {
+            LoiTeams::ThongThuong(format!("Không ghi được `{}`: {e}", dich.display()))
+        };
+        // A big file on a slow line takes longer than the 120 s of an ordinary request.
+        yc.timeout_giay = Some(1800);
+        let mut res = self.gui(yc).await?;
+        if res.content_length().is_some_and(|n| n > toi_da) {
+            return Ok(None);
+        }
+        if let Some(cha) = dich.parent() {
+            std::fs::create_dir_all(cha).map_err(loi_ghi)?;
+        }
+        let tam = crate::nho_tam::tep_tam(dich);
+        let tai =
+            async {
+                let mut f = tokio::fs::File::create(&tam).await.map_err(loi_ghi)?;
+                let mut dai = 0u64;
+                while let Some(b) = res.chunk().await.map_err(|e| {
+                    LoiTeams::TamThoi(format!("Lỗi kết nối Graph: {}", e.without_url()))
+                })? {
+                    dai += b.len() as u64;
+                    if dai > toi_da {
+                        return Ok(None);
+                    }
+                    f.write_all(&b).await.map_err(loi_ghi)?;
+                }
+                f.flush().await.map_err(loi_ghi)?;
+                drop(f);
+                if dung.is_some_and(|d| d != dai) {
+                    return Err(LoiTeams::TamThoi(format!(
+                        "Tải chưa đủ `{}`: {dai} byte, đáng lẽ {} byte",
+                        dich.display(),
+                        dung.unwrap_or(0)
+                    )));
+                }
+                std::fs::rename(&tam, dich).map_err(loi_ghi)?;
+                Ok(Some(dai))
+            };
+        let kq = tai.await;
+        if !matches!(kq, Ok(Some(_))) {
+            let _ = std::fs::remove_file(&tam);
+        }
+        kq
     }
 
     pub async fn get_json(&self, yc: YeuCau<'_>) -> Result<String, LoiTeams> {

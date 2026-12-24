@@ -477,6 +477,7 @@ pub(crate) fn tra_loi(
         .collect();
     let mut ra = json!({
         "view": "bang_don",
+        "tai_khoan_id": tk.id,
         "nguon_ds": so_nguon.nguon.iter().map(|n| json!({"ten": n.ten, "ten_hien": n.ten})).collect::<Vec<_>>(),
         "nguon": nguon.ten,
         "che_do_xem": vao.che_do,

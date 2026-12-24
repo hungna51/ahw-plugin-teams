@@ -206,3 +206,22 @@ fn writers_racing_leave_one_whole_token_and_no_old_pieces() {
     }
     assert_eq!(con.len(), 3, "`.n` and two pieces, got {con:?}");
 }
+
+#[tokio::test]
+async fn no_network_is_said_without_the_address() {
+    let kho = KhoNho::default();
+    kho.ghi("id-ai", "r1").unwrap();
+    // Nothing listens there any more.
+    let cong = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let Err(LoiToken::MatMang(s)) = doi(&format!("http://{cong}"), &kho).await else {
+        panic!("a dead server is no network");
+    };
+    assert!(
+        s.starts_with("Không kết nối được máy chủ đăng nhập Microsoft"),
+        "{s}"
+    );
+    assert!(!s.contains("127.0.0.1") && !s.contains("oauth2"), "{s}");
+}

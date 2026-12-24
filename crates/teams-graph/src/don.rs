@@ -4,10 +4,13 @@ use crate::chat::{chuoi_cua_kenh, doc_hoi_thoai, doc_tep, doc_tin, url_tai_tep};
 use crate::graph_client::{GraphClient, SCOPE_CHAT_DOC, YeuCau};
 use crate::models::{CotList, DonTeams, HoiThoai, LoiTeams, TepDinhKem, ThoList, TinNhan};
 use crate::nguon::Nguon;
+use crate::nho_tam::{GIAY_KENH, GIAY_NGAN, GIAY_NGUOI};
 use crate::parse_graph::{
     doc_cot, doc_danh_sach, doc_nguoi, doc_toan_bo, id_nguoi_can, ten_nguoi_cot, tim_list_nguoi,
 };
-use serde_json::Value;
+use crate::song_song::chay_song_song;
+use serde_json::{Value, json};
+use std::path::Path;
 
 const NOMETADATA: &str = "application/json;odata=nometadata";
 
@@ -113,6 +116,16 @@ pub struct DongKho {
     pub nguoi: Vec<Vec<String>>,
 }
 
+/// The team that owns a channel, and what Teams calls the two.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoiKenh {
+    pub nhom_id: String,
+    pub ten_nhom: String,
+    pub ten_kenh: String,
+    /// Remembered from an earlier run: Teams may have moved or removed the channel since.
+    pub tu_nho: bool,
+}
+
 /// The columns of a source's list and its orders.
 pub struct DanhSach {
     pub cots: Vec<CotList>,
@@ -121,41 +134,83 @@ pub struct DanhSach {
 
 impl GraphClient {
     /// Names of the people in the person columns of `t`, read from the site's user list.
-    // shortcut: one request per person, in turn; batch them when a list has hundreds of people.
+    // shortcut: one request per person, 6 at a time; batch them when a list has hundreds.
     async fn tai_nguoi(&self, site_id: &str, t: &ThoList) -> Result<Vec<String>, LoiTeams> {
         let ids = id_nguoi_can(t);
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let ds = self
-            .get_json(YeuCau::get(&format!(
-                "/sites/{site_id}/lists?$select=id,webUrl,system&$top=999"
-            )))
-            .await?;
-        let Some(uil) = tim_list_nguoi(&ds) else {
-            return Ok(Vec::new());
-        };
-        let mut muc = Vec::new();
+        let khoa = |id: &str| format!("nguoi-{site_id}-{id}");
+        let (mut muc, mut hoi) = (Vec::new(), Vec::new());
         for id in ids {
-            let url = format!(
-                "/sites/{site_id}/lists/{uil}/items/{}?$select=id&$expand=fields($select=Title)",
-                urlencoding::encode(&id)
-            );
-            // A person who left the site has no row: the order then shows `#id`.
-            if let Ok(js) = self.get_json(YeuCau::get(&url)).await {
-                muc.push(js);
+            match self.nho_doc(&khoa(&id), GIAY_NGUOI) {
+                Some(Value::String(js)) => muc.push(js),
+                _ => hoi.push(id),
+            }
+        }
+        if !hoi.is_empty() {
+            let khoa_uil = format!("list-nguoi-{site_id}");
+            let uil = match self.nho_doc(&khoa_uil, GIAY_NGUOI) {
+                Some(Value::String(uil)) => uil,
+                _ => {
+                    let ds = self
+                        .get_json(YeuCau::get(&format!(
+                            "/sites/{site_id}/lists?$select=id,webUrl,system&$top=999"
+                        )))
+                        .await?;
+                    let Some(uil) = tim_list_nguoi(&ds) else {
+                        return Ok(Vec::new());
+                    };
+                    self.nho_ghi(&khoa_uil, &json!(uil));
+                    uil
+                }
+            };
+            let uil = &uil;
+            let hoi_mot = |id: String| async move {
+                let url = format!(
+                    "/sites/{site_id}/lists/{uil}/items/{}?$select=id&$expand=fields($select=Title)",
+                    urlencoding::encode(&id)
+                );
+                (self.get_json(YeuCau::get(&url)).await, id)
+            };
+            for (kq, id) in chay_song_song(hoi.into_iter().map(hoi_mot).collect(), 6).await {
+                // A person who left the site has no row: the order then shows `#id`.
+                if let Ok(js) = kq {
+                    self.nho_ghi(&khoa(&id), &json!(js));
+                    muc.push(js);
+                }
             }
         }
         Ok(vec![format!("{{\"value\":[{}]}}", muc.join(","))])
     }
 
-    async fn doc_trang(&self, n: &Nguon, dong: Vec<String>) -> Result<DanhSach, LoiTeams> {
-        let cot = self
+    /// The columns of the source's list as Graph sends them, remembered for `giay`.
+    pub async fn cot_tho(&self, n: &Nguon, giay: u64) -> Result<String, LoiTeams> {
+        let khoa = format!("cot-{}", n.list_id);
+        if let Some(Value::String(js)) = self.nho_doc(&khoa, giay) {
+            return Ok(js);
+        }
+        let js = self
             .get_json(YeuCau::get(&format!(
                 "/sites/{}/lists/{}/columns",
                 n.site_id, n.list_id
             )))
             .await?;
+        self.nho_ghi(&khoa, &json!(js));
+        Ok(js)
+    }
+
+    async fn doc_trang(&self, n: &Nguon, dong: Vec<String>) -> Result<DanhSach, LoiTeams> {
+        let cot = self.cot_tho(n, GIAY_NGAN).await?;
+        self.dung_trang(n, cot, dong).await
+    }
+
+    async fn dung_trang(
+        &self,
+        n: &Nguon,
+        cot: String,
+        dong: Vec<String>,
+    ) -> Result<DanhSach, LoiTeams> {
         let mut t = ThoList {
             cot,
             nguoi: Vec::new(),
@@ -230,7 +285,30 @@ impl GraphClient {
         link: Option<&str>,
     ) -> Result<(Vec<String>, Option<String>), LoiTeams> {
         let dau = format!("/sites/{}/lists/{}/items/delta", n.site_id, n.list_id);
-        let mut url = link.unwrap_or(&dau).to_string();
+        self.doc_delta_tu(link.unwrap_or(&dau)).await
+    }
+
+    /// As `hoi_delta`, with the fields of every item, which a link of this call keeps asking for.
+    pub async fn hoi_delta_truong(
+        &self,
+        n: &Nguon,
+        link: Option<&str>,
+    ) -> Result<(Vec<String>, Option<String>), LoiTeams> {
+        let dau = format!(
+            "/sites/{}/lists/{}/items/delta?$expand=fields&$top=2000",
+            n.site_id, n.list_id
+        );
+        self.doc_delta_tu(link.unwrap_or(&dau)).await
+    }
+
+    /// Whether `url` is on the Graph server: only there may the token go.
+    pub fn la_url_graph(&self, url: &str) -> bool {
+        url.strip_prefix(self.goc_graph())
+            .is_some_and(|r| r.starts_with("/v1.0/"))
+    }
+
+    async fn doc_delta_tu(&self, dau: &str) -> Result<(Vec<String>, Option<String>), LoiTeams> {
+        let mut url = dau.to_string();
         let mut trang = Vec::new();
         // 200 pages of 200 items cover the 50 000 rows `tai_danh_sach` reads.
         for _ in 0..200 {
@@ -266,9 +344,9 @@ impl GraphClient {
             n.list_id,
             urlencoding::encode(id)
         );
-        let muc = self.get_json(YeuCau::get(&url)).await?;
+        let (muc, cot) = tokio::join!(self.get_json(YeuCau::get(&url)), self.cot_tho(n, GIAY_NGAN));
         let ds = self
-            .doc_trang(n, vec![format!("{{\"value\":[{muc}]}}")])
+            .dung_trang(n, cot?, vec![format!("{{\"value\":[{}]}}", muc?)])
             .await?;
         let don = ds
             .don
@@ -327,6 +405,21 @@ impl GraphClient {
             .await
             .map(|b| b.to_vec())
             .map_err(|e| loi(e.to_string()))
+    }
+
+    /// Downloads an attachment of `dai` bytes to `dich`; `None` when it is over `toi_da` bytes.
+    pub async fn tai_tep_ve(
+        &self,
+        n: &Nguon,
+        duong_dan: &str,
+        dich: &Path,
+        toi_da: u64,
+        dai: Option<u64>,
+    ) -> Result<Option<u64>, LoiTeams> {
+        let (scope, web) = web_cua_list(&n.list_url)?;
+        let url = url_tai_tep(&web, duong_dan);
+        self.tai_ve(YeuCau::get(&url).scope(&scope), dich, toi_da, dai)
+            .await
     }
 
     /// Downloads raw bytes from a hosted Microsoft Graph image, the source's SharePoint host,
@@ -425,47 +518,121 @@ impl GraphClient {
     /// The team that owns a thread's channel. An order's thread may live in another team than the
     /// source's (the conversation column names only the team's internal id, not its Graph id),
     /// and Graph answers 400 for a channel asked under the wrong team.
-    // shortcut: one channel listing per joined team on each call, source team first; cache the
-    // answer if a window reads many threads.
     pub async fn nhom_cua_kenh(&self, n: &Nguon, kenh_id: &str) -> Result<String, LoiTeams> {
         if kenh_id == n.kenh_id {
             return Ok(n.nhom_id.clone());
         }
-        let mut ds = vec![n.nhom_id.clone()];
-        ds.extend(self.nhom_cua_toi().await?.into_iter().map(|t| t.0));
-        for id in ds {
-            if let Ok(kenh) = self.kenh_cua_nhom(&id).await
-                && kenh.iter().any(|k| k.0 == kenh_id)
-            {
-                return Ok(id);
+        Ok(self.noi_cua_kenh(n, kenh_id).await?.nhom_id)
+    }
+
+    /// The team of a channel and the names of both. A channel no joined team lists counts as one
+    /// of the source's team, without names.
+    pub async fn noi_cua_kenh(&self, n: &Nguon, kenh_id: &str) -> Result<NoiKenh, LoiTeams> {
+        let khoa = format!("kenh-{kenh_id}");
+        if let Some(v) = self.nho_doc(&khoa, GIAY_KENH) {
+            let lay = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            return Ok(NoiKenh {
+                nhom_id: lay("nhom_id"),
+                ten_nhom: lay("ten_nhom"),
+                ten_kenh: lay("ten_kenh"),
+                tu_nho: true,
+            });
+        }
+        let cua_nguon = kenh_id == n.kenh_id;
+        // The source's own channel is in the source's team: only the names are missing.
+        let (nhom, kenh_nguon) = tokio::join!(self.nhom_cua_toi(), async {
+            if cua_nguon {
+                Some(self.kenh_cua_nhom(&n.nhom_id).await)
+            } else {
+                None
+            }
+        });
+        // Names that could not be read now are asked again at the next run.
+        let nho_duoc = nhom.is_ok();
+        let kenh = if let Some(k) = kenh_nguon {
+            let ten = nhom.unwrap_or_default();
+            let ten = ten.into_iter().find(|t| t.0 == n.nhom_id);
+            vec![((n.nhom_id.clone(), ten.map_or(String::new(), |t| t.1)), k)]
+        } else {
+            let mut nhom = nhom?;
+            if !nhom.iter().any(|t| t.0 == n.nhom_id) {
+                nhom.insert(0, (n.nhom_id.clone(), String::new()));
+            }
+            let hoi = nhom.iter().map(|t| self.kenh_cua_nhom(&t.0)).collect();
+            let kq = chay_song_song(hoi, 8).await;
+            nhom.into_iter().zip(kq).collect()
+        };
+        let mut noi = NoiKenh {
+            nhom_id: n.nhom_id.clone(),
+            ..NoiKenh::default()
+        };
+        for ((nhom_id, ten_nhom), ds) in kenh {
+            match ds {
+                Ok(ds) => {
+                    if let Some(k) = ds.into_iter().find(|k| k.0 == kenh_id) {
+                        noi = NoiKenh {
+                            nhom_id,
+                            ten_nhom,
+                            ten_kenh: k.1,
+                            tu_nho: false,
+                        };
+                        if nho_duoc {
+                            self.nho_ghi(
+                                &khoa,
+                                &json!({ "nhom_id": noi.nhom_id, "ten_nhom": noi.ten_nhom, "ten_kenh": noi.ten_kenh }),
+                            );
+                        }
+                        return Ok(noi);
+                    }
+                }
+                // Guessing the team while Microsoft throttles would only send more requests.
+                Err(e @ LoiTeams::QuaTai(_)) => return Err(e),
+                Err(_) => {}
             }
         }
-        Ok(n.nhom_id.clone())
+        Ok(noi)
+    }
+
+    /// Asks again for the team of a channel that Teams did not find where it was remembered; at
+    /// most once an hour, so a post that is really gone costs no lookup at each read.
+    pub async fn hoi_lai_kenh(&self, n: &Nguon, kenh_id: &str) -> Option<NoiKenh> {
+        let da_hoi = format!("hoi-lai-{kenh_id}");
+        if self.nho_doc(&da_hoi, 3600).is_some() {
+            return None;
+        }
+        self.nho_ghi(&da_hoi, &Value::Null);
+        self.nho_quen(&format!("kenh-{kenh_id}"));
+        self.noi_cua_kenh(n, kenh_id).await.ok()
     }
 
     /// One thread, oldest message first.
     pub async fn tai_chuoi_cua(&self, n: &Nguon, h: &HoiThoai) -> Result<Vec<TinNhan>, LoiTeams> {
+        let nhom = self.nhom_cua_kenh(n, &h.channel_id).await?;
+        self.tai_chuoi_o(&nhom, h).await
+    }
+
+    /// One thread of a channel of team `nhom_id`, oldest message first.
+    pub async fn tai_chuoi_o(&self, nhom_id: &str, h: &HoiThoai) -> Result<Vec<TinNhan>, LoiTeams> {
         let goc = format!(
             "/teams/{}/channels/{}/messages/{}",
-            self.nhom_cua_kenh(n, &h.channel_id).await?,
+            urlencoding::encode(nhom_id),
             urlencoding::encode(&h.channel_id),
             urlencoding::encode(&h.conv_id)
         );
+        // 50 replies a page; 20 pages cover a thread of 1000 replies.
+        let url_tra_loi = format!("{goc}/replies?$top=50");
+        let (dau, tra_loi) = tokio::join!(
+            self.get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC)),
+            self.get_trang(YeuCau::get(&url_tra_loi).scope(SCOPE_CHAT_DOC), 20)
+        );
         // The first message may be gone (deleted root) while its replies are still there: a 404 on it
         // alone is not a failure.
-        let mut tin = match self.get_json(YeuCau::get(&goc).scope(SCOPE_CHAT_DOC)).await {
+        let mut tin = match dau {
             Ok(js) => doc_tin(&js),
             Err(e) if e.msg().starts_with("Graph 404") => Vec::new(),
             Err(e) => return Err(e),
         };
-        // 50 replies a page; 20 pages cover a thread of 1000 replies.
-        for trang in self
-            .get_trang(
-                YeuCau::get(&format!("{goc}/replies?$top=50")).scope(SCOPE_CHAT_DOC),
-                20,
-            )
-            .await?
-        {
+        for trang in tra_loi? {
             tin.extend(doc_tin(&trang));
         }
         tin.sort_by_key(|t| t.luc);

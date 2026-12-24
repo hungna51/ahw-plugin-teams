@@ -26,6 +26,9 @@ teams-plugin tab cua-so-don <lenh> [nguon [tai_khoan]]
 | `tep-xoa` | Xóa một tệp đính kèm | **có** |
 | `tep-mo` | Tải một tệp đính kèm về máy để mở | không (ghi máy) |
 | `chat-doc` | Đọc 1 đến 2 chuỗi trò chuyện | không |
+| `dang-dung` | Tài khoản đang dùng, các tài khoản còn đăng nhập, tên các nguồn (không gọi mạng) | không |
+| `doi` | Đơn và chuỗi đã đổi từ lần hỏi trước | không |
+| `tai` | Tải ảnh, tệp vào đúng đường dẫn AHW đưa | không (ghi máy) |
 | `chat-gui` | Gửi tin (có @, có tệp) | **có** |
 | `chat-cam-xuc` | Thả hoặc bỏ biểu cảm | **có** |
 | `chat-thanh-vien` | Người trong nhóm, cho danh sách @ | không |
@@ -157,6 +160,26 @@ Chuỗi của đơn nằm ở **cột cấu hình**: cài đặt plugin `cot_chu
 **`chat-cam-xuc`**: vào `{"don": "7", "chuoi": "c1", "tin": "m3", "loai": "heart", "bat": true}`; `chuoi` **bắt buộc**; `bat: false` bỏ biểu cảm (mặc định `true`; kiểu khác bool thì lỗi "`bat` phải là true hoặc false"). `tin` là `id` của tin (tin gốc hay trả lời, plugin tự chọn đường dẫn). Ra `{"lenh": "chat-cam-xuc", "tin": "m3", "loai": "heart", "bat": true}`. Gọi `setReaction`/`unsetReaction` của Graph. Chỉ **thả** được `heart` (đúng `bo_cam_xuc`); loại khác thì lỗi nêu danh sách. **Bỏ** thì plugin đọc lại tin rồi gỡ **mọi** biểu cảm của tài khoản này trên tin đó, kể cả loại đã thả bằng Teams; không đọc được tin thì chỉ gỡ `loai` được gửi. Xem quyết định 60 trong `docs/decisions.md`.
 
 **`chat-thanh-vien`**: vào `{"loc": "tran", "toi_da": 5}` (cả hai không bắt buộc; `loc` bỏ dấu, không phân biệt hoa thường, khớp phần tên; `toi_da` mặc định 50, số nguyên 1 đến 200, kiểu khác thì lỗi). Ra `{"lenh": "chat-thanh-vien", "thanh_vien": [{"ten": "Trần Thị B", "email": "b@example.com", "id": "…"}]}`: **thành viên của kênh của nguồn** (G16 M4: những người trong nhóm của đơn). A8 gọi một lần khi mở khung chat rồi lọc tại chỗ khi gõ `@`; thứ tự là thứ tự của Graph. Cần quyền `ChannelMember.Read.All`; thiếu thì lỗi `Graph 403`.
+
+## Bản lưu trên máy của AHW (`docs/specs/mo-don-nhanh.md`)
+
+Mọi câu trả lời của `cua-so-don` có `tai_khoan_id`: AHW lưu bản đọc được theo tài khoản và chỉ cho tài khoản đó xem.
+
+**`chat-doc`** nhận thêm `anh` (`false`: trả chữ ngay, không tải ảnh) và `thu_muc_anh` (nơi AHW để ảnh). Mỗi tin có `anh` (đường dẫn ảnh đã có trên máy) và `anh_thieu` (`[{"url", "dich"}]`, đưa nguyên vào `tai`).
+
+**`dang-dung`**: vào `{}`; ra `{"tai_khoan": "Main", "tai_khoan_id": "…", "cac_id": ["…"], "nguon": ["Đơn hàng"]}`.
+
+**`doi`**: vào `{"trang_thai": ["Đang check"], "can": ["7"], "delta": "<mốc lần trước>", "kenh": {"<kênh>": 1797292800000}}`; ra:
+
+- `day_du`: không có `delta` hoặc mốc đã hết hạn, nên đã đọc cả danh sách. Khi đó `don` chỉ gồm đơn có trạng thái trong `trang_thai` hoặc mã trong `can`; các lần sau `don` gồm mọi đơn đã đổi.
+- `don`: `[{"id", "ma", "trang_thai": [], "etag", "chuoi": [{"id", "kenh"}]}]`; `xoa`: mã đơn không còn trên danh sách.
+- `chuoi_moi`: `[{"id", "kenh"}]` có tin mới, tin trả lời mới hoặc tin vừa sửa sau mốc của kênh. Kênh có mốc `null` chỉ được trả mốc.
+- `delta`, `kenh`: mốc cho lần sau. Kênh lỗi giữ mốc cũ và có tên trong `loi_kenh`. `cho`: số giây Microsoft bảo chờ.
+- Thả tim hoặc sửa một tin cũ không đẩy chuỗi lên đầu kênh, nên `doi` có thể không thấy; `chat-doc` thì luôn đúng.
+
+**`tai`**: vào `{"toi_da": 104857600, "viec": [{"loai": "anh|don|chat", "url" hoặc "duong_dan": "…", "dich": "C:\\…\\a.pdf", "dau": "…"}]}`; ra `ket_qua` theo thứ tự của `viec`: `{"dich", "duong_dan_may", "kich_thuoc", "dau"}`, thêm `khong_doi` khi bản trên máy đã là bản này, hoặc `qua_lon`, hoặc `loi`. Tệp được ghi trọn hoặc không ghi; bản cũ còn nguyên khi lỗi. `dich` phải là đường dẫn đầy đủ, không có `..`.
+
+**Nhớ sẵn**: `doc`, `chat-doc`, `chat-thanh-vien` và `doi` dùng lại nhóm và tên kênh (7 ngày), tên người (1 ngày), cột và thành viên kênh (10 phút), để ở `nho/<id tài khoản>` trong thư mục dữ liệu của plugin và xóa khi đăng xuất. Quyền sửa không bao giờ dùng lại; lệnh ghi không dùng phần nhớ này.
 
 ## Giới hạn và lỗi
 

@@ -165,6 +165,8 @@ fn i_td_01_the_first_page_has_the_column_definitions_read_from_sharepoint() {
     let (sv, rig) = start(vec![render(vec![r("1", "A")])]);
     let v = don(&rig, &sv, json!({}));
     assert_eq!(v["view"], "bang_don");
+    // AHW keeps a copy of the screen per account.
+    assert!(v["tai_khoan_id"].as_str().is_some_and(|t| !t.is_empty()));
     let cot = |n: &str| {
         v["cot"]
             .as_array()

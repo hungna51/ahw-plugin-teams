@@ -18,6 +18,7 @@ mod i_hd;
 mod i_kh;
 mod i_login;
 mod i_mau;
+mod i_nhanh;
 mod i_nv;
 mod i_rt;
 mod i_sn;
