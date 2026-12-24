@@ -83,6 +83,15 @@ pub struct MucAuto {
     /// Processed item keys (order IDs or Teams message IDs) for deduplication.
     #[serde(default)]
     pub da_xu_ly: BTreeSet<String>,
+    /// New-message rules: messages up to this time (ms) are done; the next run reads from here.
+    #[serde(default)]
+    pub moc: Option<i64>,
+    /// When the last run began (ms), for the interval of the background runs.
+    #[serde(default)]
+    pub chay_ms: i64,
+    /// Failed tries of the messages still waiting, by message id.
+    #[serde(default)]
+    pub lan_thu: BTreeMap<String, u32>,
     #[serde(default)]
     pub lan_cuoi: Option<LichSuChay>,
     #[serde(default)]
@@ -97,18 +106,39 @@ impl MucAuto {
             tam_dung_loi: false,
             loi_lien_tiep: 0,
             da_xu_ly: BTreeSet::new(),
+            moc: None,
+            chay_ms: 0,
+            lan_thu: BTreeMap::new(),
             lan_cuoi: None,
             lich_su: Vec::new(),
         }
     }
 
-    pub fn ghi_lich_su(&mut self, luc: String, ok: bool, tom_tat: String) {
-        let entry = LichSuChay { luc, ok, tom_tat };
+    /// A run that is on and whose interval has passed. 5 s of slack: the app asks once a minute.
+    pub fn den_han(&self, bay_gio_ms: i64) -> bool {
+        let ky = i64::from(self.quy_tac.chu_ky_phut.max(1)) * 60_000;
+        self.bat && bay_gio_ms - self.chay_ms >= ky - 5_000
+    }
+
+    /// A run the network or Graph's load stopped: in the history, but no step towards the pause.
+    pub fn ghi_loi_tam(&mut self, luc: String, tom_tat: String) {
+        self.them_lich_su(LichSuChay {
+            luc,
+            ok: false,
+            tom_tat,
+        });
+    }
+
+    fn them_lich_su(&mut self, entry: LichSuChay) {
         self.lan_cuoi = Some(entry.clone());
         self.lich_su.insert(0, entry);
         if self.lich_su.len() > TOI_DA_LICH_SU {
             self.lich_su.truncate(TOI_DA_LICH_SU);
         }
+    }
+
+    pub fn ghi_lich_su(&mut self, luc: String, ok: bool, tom_tat: String) {
+        self.them_lich_su(LichSuChay { luc, ok, tom_tat });
         if ok {
             self.loi_lien_tiep = 0;
             self.tam_dung_loi = false;
@@ -140,6 +170,21 @@ impl SoAuto {
     pub fn ghi(&self, thu_muc: &Path) -> Result<(), String> {
         let s = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         ghi_nguyen_tu(thu_muc, TEP, &s)
+    }
+
+    /// Changes one rule in the file as it is now, so a run does not undo what the user set meanwhile.
+    pub fn cap_nhat(
+        thu_muc: &Path,
+        list_id: &str,
+        ten: &str,
+        doi: impl FnOnce(&mut MucAuto),
+    ) -> Result<(), String> {
+        let mut so = Self::doc(thu_muc)?;
+        if let Some(m) = so.tim_mut(list_id, ten) {
+            doi(m);
+            so.ghi(thu_muc)?;
+        }
+        Ok(())
     }
 
     pub fn cua(&self, list_id: &str) -> &[MucAuto] {
@@ -514,6 +559,22 @@ mod tests {
         let r_no = json!({"TT": "Đã hoàn thành", "NGAY": "2026-12-20"});
         assert!(khop_dieu_kien(&mau_dien_ngay().dieu_kien, &r_ok, today));
         assert!(!khop_dieu_kien(&mau_dien_ngay().dieu_kien, &r_no, today));
+    }
+
+    #[test]
+    fn a_rule_is_due_after_its_interval_and_the_network_never_pauses_it() {
+        let mut m = MucAuto::moi(mau_dien_ngay());
+        assert!(!m.den_han(i64::MAX / 2), "off");
+        m.bat = true;
+        m.chay_ms = 1_000_000;
+        assert!(!m.den_han(1_000_000 + 4 * 60_000));
+        assert!(m.den_han(1_000_000 + 5 * 60_000));
+        for _ in 0..5 {
+            m.ghi_loi_tam("21/12 13:00".into(), "mất mạng".into());
+        }
+        assert!(m.bat && !m.tam_dung_loi);
+        assert!(!m.lan_cuoi.as_ref().unwrap().ok);
+        assert_eq!(m.lich_su.len(), 5);
     }
 
     #[test]

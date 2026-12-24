@@ -397,6 +397,21 @@ impl GraphClient {
             .map_err(|e| loi(e.to_string()))
     }
 
+    /// Bytes of a file attached to a channel message (its `contentUrl`).
+    pub async fn tai_tep_chat(&self, n: &Nguon, url: &str) -> Result<Vec<u8>, LoiTeams> {
+        let muc = format!("/shares/{}/driveItem/content", crate::chat::ma_share(url));
+        let qua_share = async {
+            let res = self.gui(YeuCau::get(&muc)).await?;
+            let b = res.bytes().await.map_err(|e| loi(e.to_string()))?;
+            Ok(b.to_vec())
+        };
+        match qua_share.await {
+            Ok(b) => Ok(b),
+            // The source's own SharePoint may still give it; else the first answer is the reason.
+            Err(e) => self.tai_bytes_url(n, url).await.map_err(|_| e),
+        }
+    }
+
     /// The order's thread, oldest message first.
     // shortcut: the thread is found only through the order's conversation column, in the
     // source's team. Add the search and channel-scan fallbacks when an order lacks the column.

@@ -1,5 +1,6 @@
 //! AHW plugin executable. The first argument picks the mode.
 
+mod chuyen_tin;
 mod cua_so_don;
 mod dang_nhap;
 mod file_menu;

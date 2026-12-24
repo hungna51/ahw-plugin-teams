@@ -614,14 +614,7 @@ async fn chat_tep_mo(
         }
     }
 
-    let content_url = format!("/shares/{share}/driveItem/content");
-    let bytes = match gc.gui(YeuCau::get(&content_url).scope(SCOPE_CHINH)).await {
-        Ok(res) => match res.bytes().await {
-            Ok(b) => b.to_vec(),
-            Err(_) => gc.tai_bytes_url(n, &url).await.map_err(|e| e.msg())?,
-        },
-        Err(_) => gc.tai_bytes_url(n, &url).await.map_err(|e| e.msg())?,
-    };
+    let bytes = gc.tai_tep_chat(n, &url).await.map_err(|e| e.msg())?;
     if bytes.len() as u64 > TOI_DA_BYTE {
         return Err(qua_lon(&ten_tep));
     }

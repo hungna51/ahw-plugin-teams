@@ -10,6 +10,7 @@ pub mod cau_hinh;
 pub mod chat;
 pub mod che_do_luu;
 pub mod che_do_xem;
+pub mod chuyen_tiep;
 pub mod dang_nhap;
 pub mod delta;
 pub mod don;
