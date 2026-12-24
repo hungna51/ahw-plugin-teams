@@ -321,6 +321,31 @@ fn i_tk_09_rename_label_warns_before_confirm_and_switches_after_confirm() {
     assert_eq!(rig.accounts()["mac_dinh_workflow"], "Hung");
 }
 
+/// Tests that call the exchange in their own process have the real `LOCALAPPDATA`, so a refusal of
+/// a fake server must not reach the log the PO reads.
+#[test]
+fn i_tk_01a_a_fake_server_refusal_is_not_logged() {
+    let sv = support::FakeServer::start(vec![support::route(
+        "POST /tenant/oauth2/v2.0/token",
+        "400 Bad Request",
+        json!({"error": "invalid_grant", "error_description": "revoked"}),
+    )]);
+    let rig = Rig::new();
+    let dir = rig.data().parent().unwrap().join("local/ahw-plugin-teams");
+    fs::create_dir_all(&dir).unwrap();
+    let out = rig
+        .command()
+        .args(["tab", "tai-khoan"])
+        .env("AHW_SETTING_TENANT_ID", "tenant")
+        .env("AHW_SETTING_CLIENT_ID", "client")
+        .env("AHW_TEAMS_LOGIN_URL", &sv.url)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!sv.requests().is_empty(), "{out:?}");
+    assert!(!dir.join("dang-nhap-loi.log").exists());
+}
+
 #[test]
 fn i_tk_01b_revoked_refresh_token_shows_relogin_status_and_action() {
     let sv = support::FakeServer::start(vec![support::route(
