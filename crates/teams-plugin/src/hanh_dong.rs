@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 use teams_graph::cau_hinh::CauHinh;
+use teams_graph::chat::moc_ms;
 use teams_graph::graph_client::GraphClient;
 use teams_graph::loc::BoLoc;
 use teams_graph::models::{DonTeams, TinNhan};
@@ -121,13 +122,14 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 9] = [
+    const CO: [&str; 10] = [
         "liet-ke-don",
         "liet-ke-kenh",
         "doc-don",
         "liet-ke-tep",
         "tai-tep",
         "doc-chuoi",
+        "chuoi-moi",
         "sua-don",
         "dinh-tep",
         "gui-tin",
@@ -155,7 +157,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         _ => BoLoc::default(),
     };
     nguon.kiem_bo_loc(&loc)?;
-    let don = if ten == "liet-ke-don" || ten == "liet-ke-kenh" {
+    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi"].contains(&ten) {
         String::new()
     } else {
         can(ts, "don")?
@@ -188,6 +190,18 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                     .map(|d| don_json(nguon, d, false))
                     .collect();
                 Ok(json!({ "don": don, "con_nua": con_nua }))
+            }
+            // For the order store's daily scan; not declared as an AI tool.
+            "chuoi-moi" => {
+                let tu = can(ts, "tu")?;
+                let tu = moc_ms(&tu)
+                    .ok_or_else(|| format!("`tu` không phải thời điểm ISO có múi giờ: {tu}"))?;
+                let kenh: Vec<String> = serde_json::from_value(ts.get("kenh").cloned().unwrap_or_default())
+                    .map_err(|_| "`kenh` phải là danh sách tên kênh")?;
+                if kenh.is_empty() {
+                    return Err("`kenh` đang trống".into());
+                }
+                Ok(json!({ "chuoi": crate::chuyen_tin::chuoi_moi(&gc, &kenh, tu).await? }))
             }
             "doc-don" => Ok(don_json(nguon, &gc.tai_mot_don(nguon, &don).await?.1, true)),
             "liet-ke-tep" => {

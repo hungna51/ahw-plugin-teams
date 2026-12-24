@@ -693,6 +693,60 @@ async fn doc_kenh_nguon(
     Ok(ra)
 }
 
+/// The threads of `kenh` (channel or team names) with any activity after `tu`: a new post, a reply
+/// to an old one, an edit. Teams lists the thread that moved last first, so only the first pages are
+/// read. An answer that may be incomplete is an error: the caller moves its mark on this.
+pub(crate) async fn chuoi_moi(gc: &GraphClient, kenh: &[String], tu: i64) -> Kq<Vec<Value>> {
+    const TRANG: usize = 200;
+    let cac = nap_tat_ca_kenh(gc).await?;
+    let mut ra = Vec::new();
+    for ten in kenh {
+        let (nhom_id, kenh_id) = cac.tim(ten)?;
+        let mut url = Some(format!(
+            "/teams/{}/channels/{}/messages?$top=50&$expand=replies",
+            urlencoding::encode(&nhom_id),
+            urlencoding::encode(&kenh_id)
+        ));
+        let mut trang = 0;
+        while let Some(u) = url.take() {
+            trang += 1;
+            if trang > TRANG {
+                return Err(LoiTeams::ThongThuong(format!(
+                    "Kênh `{ten}` có quá nhiều chuỗi mới, hãy lùi mốc lại gần hơn"
+                )));
+            }
+            let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;
+            let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+            let ds = (v["value"].as_array())
+                .ok_or_else(|| LoiTeams::TamThoi(format!("Kênh `{ten}` trả lời không đọc được")))?;
+            let mut co_moi = false;
+            for th in ds {
+                let tra_loi = th["replies"].as_array().into_iter().flatten();
+                let cuoi = std::iter::once(th)
+                    .chain(tra_loi)
+                    .flat_map(|m| [&m["createdDateTime"], &m["lastModifiedDateTime"]])
+                    .filter_map(|x| x.as_str().and_then(moc_ms))
+                    .max();
+                let moi = cuoi.is_some_and(|ms| ms > tu);
+                co_moi |= moi;
+                // Not every reply came along: the unread ones may be the new ones.
+                if moi || th[concat!("replies", "@odata.nextLink")].is_string() {
+                    ra.push(serde_json::json!({
+                        "kenh": ten,
+                        "goc": th["id"],
+                        "don": crate::tab_auto::ma_chu_de_tu_tin(th),
+                    }));
+                }
+            }
+            // A whole page with nothing new ends the look back.
+            if co_moi {
+                url = v["@odata.nextLink"].as_str().map(str::to_owned);
+            }
+        }
+    }
+    Ok(ra)
+}
+
 /// Already a forwarded message: forwarding it again would loop.
 fn co_dau_chuyen_tiep(chu: &str, kenh_nguon: &str) -> bool {
     chu.contains("[Chuyển tiếp từ ")
