@@ -41,7 +41,7 @@ Quyết định 20 bị thay bởi 28. Quyết định 18 được sửa bởi 3
 
 28. **Nhận đơn mới.** Chỉ hỏi thay đổi mỗi 30 giây bằng delta của Lists. Bỏ tín hiệu đẩy và máy chủ trung gian. Lý do: Microsoft ghi tín hiệu đẩy cho Lists trễ trung bình dưới 1 phút, tối đa 6 giờ, và sau tín hiệu vẫn phải gọi delta.
 29. **Nguồn người.** Giữ quyết định 26 (thành viên kênh). Chấp nhận xin quản trị viên cấp quyền mới `ChannelMember.Read.All`.
-30. **Kho hoàn thành.** Là các thư mục đơn hoàn thành trên máy hoặc ổ mạng, không phải đơn đã xong trên Lists.
+30. **Kho hoàn thành.** Là các thư mục đơn hoàn thành trên máy hoặc ổ mạng, không phải đơn đã xong trên Lists. Bỏ 25/12/2026 (G21 của ahworkflow): đơn hoàn thành xem ở tab "Kho dữ liệu" của plugin `ohta-kho`.
 31. **Nhiều danh sách đơn.** Plugin khai được nhiều nguồn, mỗi nguồn một tên. Không giới hạn số lượng.
 32. **Thư viện.** Giữ `reqwest` và `tokio` của mã chép sang. Đăng nhập PKCE tự viết. Token trong `keyring`.
 33. **Dữ liệu plugin.** Đặt ở `%LOCALAPPDATA%\ahw-plugin-teams\`, ngoài thư mục plugin, để cài lại không mất.

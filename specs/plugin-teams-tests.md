@@ -141,7 +141,7 @@ Test so JSON mà lệnh tab in ra. Việc AHW vẽ đúng JSON đó nằm ở c�
 | I-GD-05 | GD5 | Tài khoản đang chọn là `Nguoi` | Gửi tin từ chi tiết đơn | Yêu cầu tới máy chủ giả mang token của `Nguoi` |
 | I-GD-06a | GD6 | Kênh có 4 thành viên | Lấy danh sách người | Ra đúng 4 người; người chưa có trên site được ghi sau một lần `ensureuser` |
 | I-GD-06b | GD6 | Máy chủ giả từ chối đọc thành viên | Mở chi tiết đơn | Ô chọn người báo lỗi rõ; cột, chuỗi, tệp vẫn hiện |
-| I-GD-07 | GD7 | Hai thư mục kho, 5 thư mục đơn | Tab Kho hoàn thành, tìm mã `12` | Chỉ thư mục có `12` trong tên; mỗi dòng có lệnh mở; không lệnh nào ghi vào kho |
+| I-GD-07 | GD7 | Hai thư mục kho, 5 thư mục đơn | Tab Kho hoàn thành, tìm mã `12` | Chỉ thư mục có `12` trong tên; mỗi dòng có lệnh mở; không lệnh nào ghi vào kho. Đã bỏ cùng tab ngày 25/12/2026 (G21) |
 | I-GD-08 | GD8 | Máy chủ giả có 2 nhóm, kênh, danh sách | Thêm nguồn, gán vai, sửa tên, xóa | `sources.json` đúng sau từng bước; tên nguồn trùng thì lỗi |
 
 ## Khung AHW (ở repo ahworkflow)
