@@ -14,7 +14,6 @@ mod tab_auto;
 mod tab_bang_don;
 mod tab_chi_tiet;
 mod tab_don;
-mod tab_kho;
 mod tab_nhan_viec;
 mod tab_sua_nhieu;
 mod tab_tag;
@@ -44,7 +43,6 @@ fn main() -> ExitCode {
     let ket_qua: Result<Value, String> = match args.as_slice() {
         ["block", ten] => return hanh_dong::chay(Che::Khoi, ten),
         ["tool", ten] => return hanh_dong::chay(Che::CongCu, ten),
-        ["tab", "kho", rest @ ..] => tab_kho::chay(rest),
         ["tab", "don", rest @ ..] => tab_don::chay(rest),
         ["tab", "che-do-xem", rest @ ..] => tab_xem::chay(rest),
         ["tab", "che-do-xem-luu", rest @ ..] => tab_bang_don::luu(rest),

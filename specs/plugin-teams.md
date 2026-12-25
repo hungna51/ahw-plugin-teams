@@ -22,7 +22,7 @@ AHW có một plugin thay hẳn OhtaTeams cho đơn trên Microsoft Lists, tin n
 | Khối đầu vào | Khối "Đơn từ Teams" do plugin khai báo, đặt ở đầu workflow. |
 | Khối chờ phản hồi | Khối do plugin khai báo; job dừng tại đây tới khi chuỗi đơn có tin tag tài khoản của khối. |
 | Job đang chạy | Job chưa kết thúc và không đang đỗ ở khối duyệt hay khối chờ phản hồi. Job tạm dừng vì lỗi vẫn là đang chạy. |
-| Kho hoàn thành | Các thư mục đơn đã làm xong trên máy hoặc ổ mạng, khai trong cài đặt. |
+| Kho hoàn thành | Các thư mục đơn đã làm xong trên máy hoặc ổ mạng, khai trong cài đặt. Tab này đã bỏ, xem GD7. |
 
 ## Quyết định đã chốt
 
@@ -103,7 +103,7 @@ Mỗi hành động có cả dạng khối và dạng công cụ, nhận tham s�
 - **GD4.** Chi tiết đơn: danh sách tệp; tải về thư mục tải về khai trong cài đặt (mặc định thư mục Downloads của Windows); đính tệp mới.
 - **GD5.** Tab Đơn và chi tiết đơn có ô chọn tài khoản. Thao tác bấm tay dùng đúng tài khoản đang chọn.
 - **GD6.** Chọn người làm, người check và người được tag từ danh sách thành viên kênh của nguồn. Tài khoản thiếu quyền đọc thành viên kênh: báo lỗi rõ, các phần khác của tab vẫn dùng được.
-- **GD7.** Tab "Kho hoàn thành": liệt kê và tìm theo mã các thư mục đơn trong kho hoàn thành; mở thư mục trong Explorer. Chỉ đọc.
+- **GD7.** Tab "Kho hoàn thành": liệt kê và tìm theo mã các thư mục đơn trong kho hoàn thành; mở thư mục trong Explorer. Chỉ đọc. **Bỏ 25/12/2026 (G21 của ahworkflow): đơn hoàn thành xem ở tab "Kho dữ liệu" của plugin `ohta-kho`.**
 - **GD8.** Tab "Thiết lập": thêm, sửa, xóa nguồn (chọn nhóm, kênh, danh sách), đặt tên và gán vai cột cho từng nguồn.
 - **GD9.** Các kiểu tab mới của AHW (KH1) hiển thị đúng ở theme sáng, theme tối và cửa sổ rộng 375px.
 

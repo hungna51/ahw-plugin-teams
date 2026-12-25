@@ -15,7 +15,6 @@ mod i_gd;
 mod i_ghi;
 mod i_graph;
 mod i_hd;
-mod i_kh;
 mod i_login;
 mod i_mau;
 mod i_nhanh;
