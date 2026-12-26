@@ -135,6 +135,13 @@ pub fn act(
     run_action(rig, sv, mode, hanh_dong, &stdin, &[], client_id)
 }
 
+/// Runs one action as AHW calls a tool: the arguments are in `inputs`, and either answer comes
+/// back in `outputs` of a run that went well. `value` is the whole of `outputs`.
+pub fn act_ahw(rig: &Rig, sv: &FakeServer, hanh_dong: &str, args: &Value) -> Kq {
+    let stdin = json!({"job": "tool", "inputs": args});
+    run_action(rig, sv, "tool", hanh_dong, &stdin, &[], true)
+}
+
 /// Runs one action in `block` mode with optional `config` and extra environment variables.
 pub fn act_block(
     rig: &Rig,
@@ -194,6 +201,7 @@ fn run_action(
     let tra: Value = serde_json::from_str(&stdout).unwrap_or(Value::Null);
     let value = match (out.status.success(), mode) {
         (true, "block") => tra["outputs"]["out"].clone(),
+        (true, _) if tra["outputs"].is_object() => tra["outputs"].clone(),
         (true, _) => tra["result"].clone(),
         // A tool reports its error on stdout, a block on stderr.
         (false, "tool") => {

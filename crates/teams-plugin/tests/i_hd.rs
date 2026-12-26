@@ -4,7 +4,7 @@
 use crate::support;
 
 use serde_json::json;
-use support::hanh_dong::{act, act_block, both, both_fail, rig, routes, token_ok};
+use support::hanh_dong::{act, act_ahw, act_block, both, both_fail, rig, routes, token_ok};
 use support::{TOKEN_AI, TOKEN_NGUOI, route};
 
 #[test]
@@ -38,6 +38,19 @@ fn i_hd_02_list_orders_stops_at_the_limit() {
         (it["don"].as_array().unwrap().len(), &it["con_nua"]),
         (5, &json!(true))
     );
+}
+
+/// G25: every call of the assistant in AHW failed, as AHW wraps the arguments and the answer.
+#[test]
+fn i_hd_16_a_tool_called_by_ahw_answers_in_its_envelope() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let args = json!({"nguon": "N1", "toi_da": 5});
+    let kq = act_ahw(&rig, &sv, "liet-ke-don", &args);
+    assert!(kq.ok, "{}", kq.stderr);
+    assert_eq!(kq.value["result"]["don"].as_array().unwrap().len(), 5);
+    let kq = act_ahw(&rig, &sv, "liet-ke-don", &json!({"nguon": "Không có"}));
+    assert!(kq.ok, "{}", kq.stderr);
+    assert!(kq.value["error"].as_str().unwrap().contains("Không có"));
 }
 
 /// G23: the count, whether an order is done, and columns by the start of their title.
