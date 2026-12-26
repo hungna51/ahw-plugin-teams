@@ -315,8 +315,10 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         }
         e => {
             let m = e.msg();
-            // `don` is the id of the item on Lists, not the order code; a code gives itemNotFound.
-            if m.contains("itemNotFound") && ten != "liet-ke-don" {
+            // `don` is the id of the item on Lists, not the order code; a code gives itemNotFound,
+            // or from SharePoint E_INVALIDARG.
+            let gone = m.contains("itemNotFound") || m.contains("-2147024809");
+            if gone && ten != "liet-ke-don" {
                 return format!(
                     "Không có đơn có id `{don}` trên Lists. `don` là id của mục (cột `id` của liet-ke-don), không phải mã đơn; tìm id bằng liet-ke-don rồi gọi lại. ({m})"
                 );

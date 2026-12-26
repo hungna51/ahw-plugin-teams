@@ -53,6 +53,33 @@ fn i_hd_16_a_tool_called_by_ahw_answers_in_its_envelope() {
     assert!(kq.value["error"].as_str().unwrap().contains("Không có"));
 }
 
+/// An order code given for the id: SharePoint says it in its own way.
+#[test]
+fn i_hd_17_the_files_of_an_order_that_is_not_there_say_so() {
+    let mut routes = routes(token_ok());
+    routes.insert(
+        0,
+        route(
+            "GET /sites/A/_api/web/lists(guid'l1')/items(999)/AttachmentFiles",
+            "400 Bad Request",
+            json!({"odata.error": {"code": "-2147024809, System.ArgumentException",
+                "message": {"lang": "vi-VN", "value": "Khoản mục không tồn tại."}}}),
+        ),
+    );
+    let (rig, sv) = rig(routes);
+    let kq = act_ahw(
+        &rig,
+        &sv,
+        "liet-ke-tep",
+        &json!({"nguon": "N1", "don": "999"}),
+    );
+    let why = kq.value["error"].as_str().unwrap();
+    assert!(
+        why.starts_with("Không có đơn có id `999` trên Lists."),
+        "{why}"
+    );
+}
+
 /// G23: the count, whether an order is done, and columns by the start of their title.
 #[test]
 fn i_hd_15_list_orders_counts_says_what_is_done_and_gives_named_columns() {
