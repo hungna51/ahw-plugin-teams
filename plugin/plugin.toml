@@ -113,10 +113,10 @@ config = { nguon = "", tai_khoan = "" }
 
 [[tool]]
 name = "teams_liet_ke_don"
-description = "Liệt kê đơn của một nguồn trên Microsoft Lists, lọc theo trạng thái, người làm, người check, độ khó. Trả tối đa 100 đơn kèm cờ con_nua."
+description = "Liệt kê đơn của một nguồn trên Microsoft Lists, lọc theo trạng thái, người làm, người check, độ khó. Trả tối đa 100 đơn, kèm tổng số đơn khớp (tong), cờ con_nua, và mỗi đơn đã xong hay chưa (xong)."
 level = "read"
 command = ["teams-plugin.exe", "tool", "liet-ke-don"]
-input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, toi_da = { type = "integer", description = "Số đơn tối đa" }, loc = { type = "object", description = "Mỗi vai một danh sách giá trị chấp nhận", properties = { trang_thai = { type = "array", items = { type = "string" } }, nguoi_lam = { type = "array", items = { type = "string" } }, nguoi_check = { type = "array", items = { type = "string" } }, do_kho = { type = "array", items = { type = "string" } } } } } }
+input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản; bỏ trống thì dùng tài khoản AI" }, toi_da = { type = "integer", description = "Số đơn tối đa" }, cot = { type = "array", items = { type = "string" }, description = "Trả thêm các cột có tên bắt đầu bằng một trong các chữ này" }, loc = { type = "object", description = "Mỗi vai một danh sách giá trị chấp nhận", properties = { trang_thai = { type = "array", items = { type = "string" } }, nguoi_lam = { type = "array", items = { type = "string" } }, nguoi_check = { type = "array", items = { type = "string" } }, do_kho = { type = "array", items = { type = "string" } } } } } }
 
 [[tool]]
 name = "teams_liet_ke_kenh"

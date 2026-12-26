@@ -67,6 +67,7 @@ Mỗi test chạy cả dạng khối và dạng công cụ, trừ khi ghi khác.
 |---|---|---|---|---|
 | I-HD-01 | Liệt kê đơn | 150 đơn, 40 đơn trạng thái X | Lọc trạng thái X | Ra đúng 40 đơn; cờ "còn nữa" tắt |
 | I-HD-02 | Liệt kê đơn | 150 đơn | Không lọc | Ra 100 đơn; cờ "còn nữa" bật |
+| I-HD-15 | Liệt kê đơn (G23) | 150 đơn, 40 đơn trạng thái X | Lấy 41 đơn, nêu đầu tên cột, "đã xong" gồm X | Tổng 150; 40 đơn đầu đã xong; chỉ có cột được nêu; có tên các nguồn |
 | I-HD-03 | Đọc đơn | Một đơn | Đọc theo id | Ra mọi cột, kèm giá trị theo vai |
 | I-HD-04 | Tệp | Đơn có 2 tệp | Liệt kê; rồi tải một tệp | Ra tên, kích thước, ngày; tệp nằm trong workspace, đúng nội dung |
 | I-HD-05 | Đọc chuỗi | Chuỗi 3 tin, 1 tệp kèm | Đọc | Ra 3 tin đúng thứ tự: người gửi, giờ, nội dung, tệp |

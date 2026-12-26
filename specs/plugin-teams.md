@@ -51,7 +51,7 @@ Mỗi hành động có cả dạng khối và dạng công cụ, nhận tham s�
 
 | Hành động | Việc | Mức |
 |---|---|---|
-| Liệt kê đơn | Lọc theo các vai cột. Trả tối đa 100 đơn (chỉnh được) kèm cờ "còn nữa" | `read` |
+| Liệt kê đơn | Lọc theo các vai cột. Trả tối đa 100 đơn (chỉnh được) kèm cờ "còn nữa", tổng số đơn khớp, tên các nguồn đã khai, và mỗi đơn đã xong hay chưa theo cài đặt "Trạng thái đã xong". Nêu được đầu tên cột để lấy thêm cột (G23 của AHW) | `read` |
 | Đọc đơn | Mọi cột của một đơn | `read` |
 | Sửa đơn | Ghi các cột có vai: trạng thái, hạn, người làm, người check, độ khó | `irreversible` |
 | Liệt kê tệp của đơn | Tên, kích thước, ngày | `read` |
