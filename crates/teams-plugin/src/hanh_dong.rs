@@ -1,7 +1,9 @@
 //! Actions, each usable as an AHW block and as an AHW tool with the same arguments and answer.
 //!
 //! Block: stdin `{"job", "inputs": {"in": args}, "config": {"nguon", "tai_khoan"}}`, stdout `{"outputs": {"out": answer}}`, error on stderr.
-//! Tool: stdin `args`, stdout `{"result": answer}` or `{"error": text}`.
+//! Tool called by AHW: stdin `{"job", "inputs": args}`, stdout `{"outputs": {"result"}}` or
+//! `{"outputs": {"error"}}`, always with exit code 0 so that AHW reads the error.
+//! Tool run by hand (a skill): stdin `args`, stdout `{"result": answer}` or `{"error": text}`.
 //! A block reads its `config` from stdin first, then overlays the `in` port (`in` wins).
 
 use crate::tab_bang_don::trang_thai_xong;
@@ -28,7 +30,10 @@ pub enum Che {
 const TOI_DA: usize = 100;
 
 pub fn chay(che: Che, ten: &str) -> ExitCode {
-    let kq = doc_tham_so(che).and_then(|ts| thuc_hien(che, ten, &ts));
+    let (kq, tu_ahw) = match doc_tham_so(che) {
+        Ok((ts, tu_ahw)) => (thuc_hien(che, ten, &ts), tu_ahw),
+        Err(loi) => (Err(loi), false),
+    };
     match (kq, che) {
         (Ok(mut ra), Che::Khoi) => {
             // `tai-tep` also fills the block's file port with the folder it wrote.
@@ -44,7 +49,8 @@ pub fn chay(che: Che, ten: &str) -> ExitCode {
             if let Some(o) = ra.as_object_mut() {
                 o.remove("_cong_tep");
             }
-            println!("{}", json!({ "result": ra }));
+            let ra = json!({ "result": ra });
+            println!("{}", if tu_ahw { json!({ "outputs": ra }) } else { ra });
             ExitCode::SUCCESS
         }
         (Err(loi), Che::Khoi) => {
@@ -55,6 +61,10 @@ pub fn chay(che: Che, ten: &str) -> ExitCode {
             eprintln!("{loi}");
             ExitCode::from(1)
         }
+        (Err(loi), Che::CongCu) if tu_ahw => {
+            println!("{}", json!({ "outputs": { "error": loi } }));
+            ExitCode::SUCCESS
+        }
         (Err(loi), Che::CongCu) => {
             println!("{}", json!({ "error": loi }));
             ExitCode::from(1)
@@ -62,7 +72,8 @@ pub fn chay(che: Che, ten: &str) -> ExitCode {
     }
 }
 
-fn doc_tham_so(che: Che) -> Result<Map<String, Value>, String> {
+/// The arguments, and whether AHW called the tool.
+fn doc_tham_so(che: Che) -> Result<(Map<String, Value>, bool), String> {
     let mut vao = String::new();
     std::io::stdin()
         .read_to_string(&mut vao)
@@ -78,11 +89,13 @@ fn doc_tham_so(che: Che) -> Result<Map<String, Value>, String> {
         _ => Err(format!("{ten} phải là một đối tượng JSON")),
     };
     if che == Che::CongCu {
-        return doi_tuong(&vao, "Tham số công cụ");
+        let tu_ahw = vao.get("job").is_some() && vao.get("inputs").is_some();
+        let ts = if tu_ahw { &vao["inputs"] } else { &vao };
+        return Ok((doi_tuong(ts, "Tham số công cụ")?, tu_ahw));
     }
     let mut ts = doi_tuong(&vao["config"], "Cấu hình khối (`config`)")?;
     ts.extend(doi_tuong(&vao["inputs"]["in"], "Cổng `in`")?);
-    Ok(ts)
+    Ok((ts, false))
 }
 
 pub(crate) fn chu<'a>(ts: &'a Map<String, Value>, ten: &str) -> Option<&'a str> {

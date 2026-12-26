@@ -180,6 +180,7 @@ config = { nguon = "", tai_khoan = "" }
 name = "teams_sua_don"
 description = "Sửa một đơn trên Microsoft Lists: ghi các cột theo vai (trang_thai, han, nguoi_lam, nguoi_check, do_kho). Dùng tài khoản AI trừ khi người dùng yêu cầu tài khoản khác."
 level = "irreversible"
+send = "sua-don"
 command = ["teams-plugin.exe", "tool", "sua-don"]
 input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản sẽ đứng tên" }, don = { type = "string", description = "Id của đơn" }, sua = { type = "object", description = "Vai cột → giá trị mới. Người: tên hoặc email thành viên kênh. Hạn: yyyy-MM-dd. null để xóa." } }, required = ["tai_khoan", "don", "sua"] }
 
@@ -187,6 +188,7 @@ input_schema = { type = "object", properties = { nguon = { type = "string", desc
 name = "teams_dinh_tep"
 description = "Đính tệp trên máy lên một đơn. Dùng tài khoản AI trừ khi người dùng yêu cầu tài khoản khác."
 level = "irreversible"
+send = "gui-tin"
 command = ["teams-plugin.exe", "tool", "dinh-tep"]
 input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản sẽ đứng tên" }, don = { type = "string", description = "Id của đơn" }, tep = { type = "array", items = { type = "string" }, description = "Đường dẫn các tệp cần đính" } }, required = ["tai_khoan", "don", "tep"] }
 
@@ -194,6 +196,7 @@ input_schema = { type = "object", properties = { nguon = { type = "string", desc
 name = "teams_gui_tin"
 description = "Gửi tin vào chuỗi Teams của một đơn; đơn chưa có chuỗi thì tạo chuỗi mới. Dùng tài khoản AI trừ khi người dùng yêu cầu tài khoản khác."
 level = "irreversible"
+send = "gui-tin"
 command = ["teams-plugin.exe", "tool", "gui-tin"]
 input_schema = { type = "object", properties = { nguon = { type = "string", description = "Tên nguồn" }, tai_khoan = { type = "string", description = "Nhãn tài khoản sẽ đứng tên" }, don = { type = "string", description = "Id của đơn" }, noi_dung = { type = "string", description = "Nội dung tin" }, tag = { type = "array", items = { type = "string" }, description = "Tên hoặc email thành viên kênh cần tag" }, tep = { type = "array", items = { type = "string" }, description = "Đường dẫn các tệp gửi kèm" } }, required = ["tai_khoan", "don", "noi_dung"] }
 
