@@ -4,6 +4,7 @@
 //! Tool: stdin `args`, stdout `{"result": answer}` or `{"error": text}`.
 //! A block reads its `config` from stdin first, then overlays the `in` port (`in` wins).
 
+use crate::tab_bang_don::trang_thai_xong;
 use serde_json::{Map, Value, json};
 use std::io::Read;
 use std::path::Path;
@@ -14,6 +15,7 @@ use teams_graph::graph_client::GraphClient;
 use teams_graph::loc::BoLoc;
 use teams_graph::models::{DonTeams, TinNhan};
 use teams_graph::nguon::{Nguon, SoNguon};
+use teams_graph::parse_graph::bo_dau;
 use teams_graph::tai_khoan::{SoTaiKhoan, TaiKhoan, kho_token, thu_muc_du_lieu};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -157,6 +159,11 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         _ => BoLoc::default(),
     };
     nguon.kiem_bo_loc(&loc)?;
+    let cot: Vec<String> = match ts.get("cot") {
+        Some(v) if !v.is_null() => serde_json::from_value(v.clone())
+            .map_err(|e| format!("`cot` phải là danh sách chữ: {e}"))?,
+        _ => Vec::new(),
+    };
     let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi"].contains(&ten) {
         String::new()
     } else {
@@ -183,13 +190,27 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                     .into_iter()
                     .filter(|d| loc.khop(d))
                     .collect();
-                let con_nua = khop.len() > toi_da;
+                let tong = khop.len();
+                let xong = trang_thai_xong();
+                let cac_nguon: Vec<&str> = so_nguon.nguon.iter().map(|n| n.ten.as_str()).collect();
                 let don: Vec<Value> = khop
                     .iter()
                     .take(toi_da)
-                    .map(|d| don_json(nguon, d, false))
+                    .map(|d| {
+                        let mut v = don_json(nguon, d, false);
+                        v["xong"] = json!(la_xong(&d.trang_thai, &xong));
+                        if !cot.is_empty() {
+                            v["cot"] = cot_theo_ten(d, &cot);
+                        }
+                        v
+                    })
                     .collect();
-                Ok(json!({ "don": don, "con_nua": con_nua }))
+                Ok(json!({
+                    "don": don,
+                    "tong": tong,
+                    "con_nua": tong > toi_da,
+                    "cac_nguon": cac_nguon,
+                }))
             }
             // For the order store's daily scan; not declared as an AI tool.
             "chuoi-moi" => {
@@ -296,6 +317,22 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
 const DO: &str = "\u{0}do:";
 /// The exit code by which a block of a listening plugin asks to wait.
 const MA_DO: u8 = 75;
+
+/// Whether one of the statuses of a cell ("A, B") means done.
+fn la_xong(o: &str, xong: &[String]) -> bool {
+    o.split(',')
+        .any(|x| xong.iter().any(|n| bo_dau(n) == bo_dau(x)))
+}
+
+/// The columns whose title begins with one of `dau`, by their full title.
+fn cot_theo_ten(d: &DonTeams, dau: &[String]) -> Value {
+    d.tat_ca
+        .iter()
+        .filter(|(k, _)| dau.iter().any(|x| k.trim_start().starts_with(x.as_str())))
+        .map(|(k, gt)| (k.clone(), json!(gt)))
+        .collect::<Map<_, _>>()
+        .into()
+}
 
 /// An order as the answer shows it. `day_du` adds every column by its display name.
 pub(crate) fn don_json(nguon: &Nguon, d: &DonTeams, day_du: bool) -> Value {
