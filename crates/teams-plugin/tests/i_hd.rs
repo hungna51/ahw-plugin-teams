@@ -40,6 +40,51 @@ fn i_hd_02_list_orders_stops_at_the_limit() {
     );
 }
 
+/// G23: the count, whether an order is done, and columns by the start of their title.
+#[test]
+fn i_hd_15_list_orders_counts_says_what_is_done_and_gives_named_columns() {
+    let (rig, sv) = rig(routes(token_ok()));
+    let kq = act_block(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        &json!({"nguon": "N1", "toi_da": 41, "cot": ["Người l", "Không có"]}),
+        None,
+        &[("AHW_SETTING_TRANG_THAI_XONG", "x; Hủy")],
+    );
+    assert!(kq.ok, "{}", kq.stderr);
+    let kq = kq.value;
+    assert_eq!(kq["tong"], 150);
+    assert_eq!(kq["cac_nguon"], json!(["N1", "N2"]));
+    let don = kq["don"].as_array().unwrap();
+    assert_eq!(don.len(), 41);
+    assert_eq!(don[0]["cot"], json!({"Người làm": "Nguyễn Văn A"}));
+    assert_eq!(
+        (&don[39]["xong"], &don[40]["xong"]),
+        (&json!(true), &json!(false))
+    );
+
+    // The count is of what the filter lets through; no columns asked, none given.
+    let loc = both(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        json!({"nguon": "N1", "toi_da": 5, "loc": {"trang_thai": ["X"]}}),
+    );
+    assert_eq!(loc["tong"], 40);
+    assert!(loc["don"][0].get("cot").is_none());
+    // Without the setting only the two usual statuses mean done.
+    assert_eq!(loc["don"][0]["xong"], false);
+
+    let sai = both_fail(
+        &rig,
+        &sv,
+        "liet-ke-don",
+        json!({"nguon": "N1", "cot": "Hạn"}),
+    );
+    assert!(sai.contains("cot"), "{sai}");
+}
+
 #[test]
 fn i_hd_03_read_one_order() {
     let (rig, sv) = rig(routes(token_ok()));
