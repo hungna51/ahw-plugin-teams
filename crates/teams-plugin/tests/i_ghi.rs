@@ -277,6 +277,18 @@ fn i_hd_10_levels_in_the_manifest() {
         ["teams_dinh_tep", "teams_gui_tin", "teams_sua_don"]
     );
     assert_eq!(toml["tool"].as_array().unwrap().len(), 9);
+    // G25: the word a skill must have for the assistant to call it unasked.
+    let gui: Vec<_> = (toml["tool"].as_array().unwrap().iter())
+        .filter_map(|t| Some((t["name"].as_str()?, t.get("send")?.as_str()?)))
+        .collect();
+    assert_eq!(
+        gui,
+        [
+            ("teams_sua_don", "sua-don"),
+            ("teams_dinh_tep", "gui-tin"),
+            ("teams_gui_tin", "gui-tin")
+        ]
+    );
 }
 
 #[test]
