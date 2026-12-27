@@ -145,6 +145,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         "tai-tep",
         "doc-chuoi",
         "chuoi-moi",
+        "quet-kenh",
         "sua-don",
         "dinh-tep",
         "gui-tin",
@@ -177,7 +178,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
             .map_err(|e| format!("`cot` phải là danh sách chữ: {e}"))?,
         _ => Vec::new(),
     };
-    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi"].contains(&ten) {
+    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi", "quet-kenh"].contains(&ten) {
         String::new()
     } else {
         can(ts, "don")?
@@ -236,6 +237,13 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                     return Err("`kenh` đang trống".into());
                 }
                 Ok(json!({ "chuoi": crate::chuyen_tin::chuoi_moi(&gc, &kenh, tu).await? }))
+            }
+            // The whole past of a channel, for orders whose list keeps no link to their thread. Not declared as an AI tool.
+            "quet-kenh" => {
+                let trang = ts["trang"].as_u64().unwrap_or(20) as usize;
+                let tep = can(ts, "tep")?;
+                let tiep = ts["tiep"].as_str().filter(|x| !x.is_empty());
+                crate::chuyen_tin::quet_kenh(&gc, &can(ts, "kenh")?, tiep, trang, std::path::Path::new(&tep)).await
             }
             "doc-don" => Ok(don_json(nguon, &gc.tai_mot_don(nguon, &don).await?.1, true)),
             "liet-ke-tep" => {

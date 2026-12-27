@@ -773,6 +773,48 @@ pub(crate) async fn chuoi_moi_cua_kenh(
     Ok((ra, moc))
 }
 
+/// Reads `trang` pages of a channel, newest thread first, and adds every thread with its replies to `tep`, one JSON a
+/// line. `tiep` is where the last call stopped; the answer says where this one did, null at the end of the channel.
+pub(crate) async fn quet_kenh(
+    gc: &GraphClient,
+    ten: &str,
+    tiep: Option<&str>,
+    trang: usize,
+    tep: &std::path::Path,
+) -> Kq<Value> {
+    use std::io::Write;
+    let mut url = match tiep {
+        // The account's token goes with every request: only Graph itself may get it.
+        Some(u) if u.starts_with("https://graph.microsoft.com/") => Some(u.to_owned()),
+        Some(u) => return Err(LoiTeams::ThongThuong(format!("`tiep` không phải địa chỉ của Graph: {u}"))),
+        None => {
+            let (nhom_id, kenh_id) = nap_tat_ca_kenh(gc).await?.tim(ten)?;
+            Some(format!(
+                "/teams/{}/channels/{}/messages?$top=50&$expand=replies",
+                urlencoding::encode(&nhom_id),
+                urlencoding::encode(&kenh_id)
+            ))
+        }
+    };
+    let hong = |e: std::io::Error| LoiTeams::ThongThuong(format!("Không ghi được `{}`: {e}", tep.display()));
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(tep).map_err(hong)?;
+    let mut so = 0;
+    for _ in 0..trang {
+        let Some(u) = url.take() else { break };
+        let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;
+        let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+        let Some(ds) = v["value"].as_array() else {
+            return Err(LoiTeams::TamThoi(format!("Kênh `{ten}` trả lời không đọc được")));
+        };
+        // A call that breaks half way is done again from the last answer: its first pages are then there twice.
+        let dong: String = ds.iter().map(|th| format!("{th}\n")).collect();
+        f.write_all(dong.as_bytes()).map_err(hong)?;
+        so += ds.len();
+        url = v["@odata.nextLink"].as_str().map(str::to_owned);
+    }
+    Ok(serde_json::json!({ "so": so, "tiep": url }))
+}
+
 /// Already a forwarded message: forwarding it again would loop.
 fn co_dau_chuyen_tiep(chu: &str, kenh_nguon: &str) -> bool {
     chu.contains("[Chuyển tiếp từ ")
