@@ -815,6 +815,30 @@ pub(crate) async fn quet_kenh(
     Ok(serde_json::json!({ "so": so, "tiep": url }))
 }
 
+/// Saves files and pictures of channel messages, twelve at a time: a file by its `contentUrl`, a picture by its address
+/// in Graph. Returns the ones that could not be had, `[address, reason]`.
+pub(crate) async fn tai_lien_ket(gc: &GraphClient, viec: Vec<(String, std::path::PathBuf)>) -> Vec<(String, String)> {
+    const TOI_DA: u64 = 300 << 20;
+    let futs: Vec<_> = viec
+        .iter()
+        .map(|(url, dich)| async move {
+            let muc = if url.starts_with("https://graph.microsoft.com/") {
+                url.clone()
+            } else {
+                format!("/shares/{}/driveItem/content", teams_graph::chat::ma_share(url))
+            };
+            let yc = YeuCau::get(&muc).scope(SCOPE_CHAT_DOC);
+            let yc = if muc == *url { yc } else { YeuCau::get(&muc) };
+            match gc.tai_ve(yc, dich, TOI_DA, None).await {
+                Ok(Some(_)) => None,
+                Ok(None) => Some((url.clone(), "lớn hơn 300 MB".to_owned())),
+                Err(e) => Some((url.clone(), e.msg())),
+            }
+        })
+        .collect();
+    chay_song_song(futs, 12).await.into_iter().flatten().collect()
+}
+
 /// Already a forwarded message: forwarding it again would loop.
 fn co_dau_chuyen_tiep(chu: &str, kenh_nguon: &str) -> bool {
     chu.contains("[Chuyển tiếp từ ")

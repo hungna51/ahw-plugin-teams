@@ -137,7 +137,7 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 11] = [
+    const CO: [&str; 12] = [
         "liet-ke-don",
         "liet-ke-kenh",
         "doc-don",
@@ -146,6 +146,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
         "doc-chuoi",
         "chuoi-moi",
         "quet-kenh",
+        "tai-lien-ket",
         "sua-don",
         "dinh-tep",
         "gui-tin",
@@ -178,7 +179,7 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
             .map_err(|e| format!("`cot` phải là danh sách chữ: {e}"))?,
         _ => Vec::new(),
     };
-    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi", "quet-kenh"].contains(&ten) {
+    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi", "quet-kenh", "tai-lien-ket"].contains(&ten) {
         String::new()
     } else {
         can(ts, "don")?
@@ -237,6 +238,12 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
                     return Err("`kenh` đang trống".into());
                 }
                 Ok(json!({ "chuoi": crate::chuyen_tin::chuoi_moi(&gc, &kenh, tu).await? }))
+            }
+            // Files and pictures of messages `quet-kenh` brought. Not declared as an AI tool.
+            "tai-lien-ket" => {
+                let viec: Vec<(String, std::path::PathBuf)> = serde_json::from_value(ts["viec"].clone())
+                    .map_err(|_| "`viec` phải là danh sách [địa chỉ, tệp lưu]")?;
+                Ok(json!({ "loi": crate::chuyen_tin::tai_lien_ket(&gc, viec).await }))
             }
             // The whole past of a channel, for orders whose list keeps no link to their thread. Not declared as an AI tool.
             "quet-kenh" => {
