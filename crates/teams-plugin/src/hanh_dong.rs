@@ -179,7 +179,15 @@ fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, Stri
             .map_err(|e| format!("`cot` phải là danh sách chữ: {e}"))?,
         _ => Vec::new(),
     };
-    let don = if ["liet-ke-don", "liet-ke-kenh", "chuoi-moi", "quet-kenh", "tai-lien-ket"].contains(&ten) {
+    let don = if [
+        "liet-ke-don",
+        "liet-ke-kenh",
+        "chuoi-moi",
+        "quet-kenh",
+        "tai-lien-ket",
+    ]
+    .contains(&ten)
+    {
         String::new()
     } else {
         can(ts, "don")?

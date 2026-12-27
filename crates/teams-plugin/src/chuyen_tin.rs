@@ -786,7 +786,11 @@ pub(crate) async fn quet_kenh(
     let mut url = match tiep {
         // The account's token goes with every request: only Graph itself may get it.
         Some(u) if u.starts_with("https://graph.microsoft.com/") => Some(u.to_owned()),
-        Some(u) => return Err(LoiTeams::ThongThuong(format!("`tiep` không phải địa chỉ của Graph: {u}"))),
+        Some(u) => {
+            return Err(LoiTeams::ThongThuong(format!(
+                "`tiep` không phải địa chỉ của Graph: {u}"
+            )));
+        }
         None => {
             let (nhom_id, kenh_id) = nap_tat_ca_kenh(gc).await?.tim(ten)?;
             Some(format!(
@@ -796,15 +800,23 @@ pub(crate) async fn quet_kenh(
             ))
         }
     };
-    let hong = |e: std::io::Error| LoiTeams::ThongThuong(format!("Không ghi được `{}`: {e}", tep.display()));
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(tep).map_err(hong)?;
+    let hong = |e: std::io::Error| {
+        LoiTeams::ThongThuong(format!("Không ghi được `{}`: {e}", tep.display()))
+    };
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(tep)
+        .map_err(hong)?;
     let mut so = 0;
     for _ in 0..trang {
         let Some(u) = url.take() else { break };
         let raw = gc.get_json(YeuCau::get(&u).scope(SCOPE_CHAT_DOC)).await?;
         let v: Value = serde_json::from_str(&raw).unwrap_or_default();
         let Some(ds) = v["value"].as_array() else {
-            return Err(LoiTeams::TamThoi(format!("Kênh `{ten}` trả lời không đọc được")));
+            return Err(LoiTeams::TamThoi(format!(
+                "Kênh `{ten}` trả lời không đọc được"
+            )));
         };
         // A call that breaks half way is done again from the last answer: its first pages are then there twice.
         let dong: String = ds.iter().map(|th| format!("{th}\n")).collect();
@@ -817,7 +829,10 @@ pub(crate) async fn quet_kenh(
 
 /// Saves files and pictures of channel messages, twelve at a time: a file by its `contentUrl`, a picture by its address
 /// in Graph. Returns the ones that could not be had, `[address, reason]`.
-pub(crate) async fn tai_lien_ket(gc: &GraphClient, viec: Vec<(String, std::path::PathBuf)>) -> Vec<(String, String)> {
+pub(crate) async fn tai_lien_ket(
+    gc: &GraphClient,
+    viec: Vec<(String, std::path::PathBuf)>,
+) -> Vec<(String, String)> {
     const TOI_DA: u64 = 300 << 20;
     let futs: Vec<_> = viec
         .iter()
@@ -825,7 +840,10 @@ pub(crate) async fn tai_lien_ket(gc: &GraphClient, viec: Vec<(String, std::path:
             let muc = if url.starts_with("https://graph.microsoft.com/") {
                 url.clone()
             } else {
-                format!("/shares/{}/driveItem/content", teams_graph::chat::ma_share(url))
+                format!(
+                    "/shares/{}/driveItem/content",
+                    teams_graph::chat::ma_share(url)
+                )
             };
             let yc = YeuCau::get(&muc).scope(SCOPE_CHAT_DOC);
             let yc = if muc == *url { yc } else { YeuCau::get(&muc) };
@@ -836,7 +854,11 @@ pub(crate) async fn tai_lien_ket(gc: &GraphClient, viec: Vec<(String, std::path:
             }
         })
         .collect();
-    chay_song_song(futs, 12).await.into_iter().flatten().collect()
+    chay_song_song(futs, 12)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Already a forwarded message: forwarding it again would loop.
