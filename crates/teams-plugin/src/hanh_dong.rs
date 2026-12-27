@@ -137,7 +137,7 @@ fn chon_tai_khoan(so: &SoTaiKhoan, ts: &Map<String, Value>, che: Che) -> Result<
 }
 
 fn thuc_hien(che: Che, ten: &str, ts: &Map<String, Value>) -> Result<Value, String> {
-    const CO: [&str; 10] = [
+    const CO: [&str; 11] = [
         "liet-ke-don",
         "liet-ke-kenh",
         "doc-don",
