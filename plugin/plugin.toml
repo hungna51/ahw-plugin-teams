@@ -1,76 +1,96 @@
 [plugin]
-title = "Teams"
+title = "Teams OHTA"
 version = "0.1.0"
 description = "Đơn trên Microsoft Lists, tin nhắn Teams, tệp đính kèm."
+
+[[setting_group]]
+title = "Thông báo"
+
+[[setting_group]]
+title = "Bảng đơn"
+
+[[setting_group]]
+title = "Kết nối Microsoft"
+note = "Tenant ID, Client ID, tên công ty, cột chuỗi trò chuyện"
+fold = true
+
+[[setting]]
+key = "tb_tat_ca"
+label = "Nhận mọi tin nhắn và lượt tag"
+kind = "bool"
+default = false
+description = "Bật thì bỏ qua hai bộ lọc bên dưới."
+view = { group = "Thông báo" }
+
+[[setting]]
+key = "tb_chi_tag"
+label = "Chỉ tin có tag tài khoản đã đăng nhập"
+kind = "bool"
+default = true
+view = { group = "Thông báo", hide_when = "tb_tat_ca" }
+
+[[setting]]
+key = "tb_don_ai"
+label = "Chỉ đơn do AI làm hoặc check"
+kind = "bool"
+default = false
+view = { group = "Thông báo", hide_when = "tb_tat_ca" }
+
+[[setting]]
+key = "thu_muc_tai"
+label = "Thư mục tải tệp"
+kind = "dir"
+description = "Để trống thì dùng thư mục Downloads."
+view = { group = "Bảng đơn", wide = true, hint = "Downloads" }
+
+[[setting]]
+key = "trang_thai_xong"
+label = "Trạng thái coi là đã xong"
+kind = "text"
+description = "Đơn ở các trạng thái này không bị tính quá hạn. Cách nhau bằng dấu , hoặc ;"
+view = { group = "Bảng đơn", wide = true, hint = "Đã hoàn thành, Đã nhập giá" }
+
+[[setting]]
+key = "tag_mac_dinh"
+label = "Tag lọc nhanh mặc định"
+kind = "text"
+description = "Mỗi tag là «Tên» hoặc «Tên = giá trị, giá trị», cách nhau bằng dấu ; Dấu * là trạng thái trống và mọi trạng thái chưa tag nào nhận."
+view = { group = "Bảng đơn", wide = true, hint = "Câu hỏi - Xác nhận; Đang check; Đang triển khai; Chưa triển khai / Khác = Chưa triển khai, *" }
+
+[[setting]]
+key = "nguon_tag_theo_trang_thai"
+label = "Nguồn có tag theo trạng thái"
+kind = "text"
+description = "Mỗi trạng thái của nguồn là một tag. Cách nhau bằng dấu , hoặc ;"
+view = { group = "Bảng đơn", wide = true, hint = "Báo giá" }
 
 [[setting]]
 key = "tenant_id"
 label = "Tenant ID"
 kind = "text"
-description = "Directory (tenant) ID của app đã đăng ký trên Microsoft Entra."
+description = "Directory (tenant) ID của app trên Microsoft Entra."
+view = { group = "Kết nối Microsoft", wide = true }
 
 [[setting]]
 key = "client_id"
 label = "Client ID"
 kind = "text"
-description = "Application (client) ID của app đó. App cần nền tảng Mobile and desktop với redirect http://localhost."
+description = "App cần nền tảng Mobile and desktop với redirect http://localhost."
+view = { group = "Kết nối Microsoft", wide = true }
 
 [[setting]]
 key = "cong_ty"
 label = "Tên công ty"
 kind = "text"
 description = "Gửi kèm trong User-Agent theo hướng dẫn của Microsoft."
-
-[[setting]]
-key = "trang_thai_xong"
-label = "Trạng thái xong"
-kind = "text"
-description = "Các trạng thái coi là đã xong, ngăn cách bằng dấu , hoặc ;. Đơn có trạng thái này không bị tính là quá hạn. Bỏ trống thì dùng: Đã hoàn thành, Đã nhập giá."
+view = { group = "Kết nối Microsoft" }
 
 [[setting]]
 key = "cot_chuoi"
 label = "Cột chuỗi trò chuyện"
 kind = "text"
-description = "Tên trong của các cột đơn giữ mã chuỗi Teams, ngăn cách bằng dấu , hoặc ;. Cửa sổ đơn đọc tối đa 2 chuỗi từ các cột này. Bỏ trống thì dùng cột teamsConversationMetadata."
-
-[[setting]]
-key = "tag_mac_dinh"
-label = "Tag lọc nhanh mặc định"
-kind = "text"
-description = "Bộ tag mặc định của nguồn đơn, ngăn cách bằng dấu ;. Mỗi tag là `Tên` hoặc `Tên = giá trị, giá trị`; dấu * là trạng thái trống và mọi trạng thái chưa tag nào nhận. Bỏ trống thì dùng: Câu hỏi - Xác nhận; Đang check; Đang triển khai; Chưa triển khai / Khác = Chưa triển khai, *. Tất cả và Quá hạn luôn có."
-
-[[setting]]
-key = "nguon_tag_theo_trang_thai"
-label = "Nguồn có tag theo trạng thái"
-kind = "text"
-description = "Tên các nguồn mà mỗi trạng thái là một tag (trạng thái ít gộp vào Khác), ngăn cách bằng dấu , hoặc ;. Bỏ trống thì dùng: Báo giá."
-
-[[setting]]
-key = "thu_muc_tai"
-label = "Thư mục tải tệp"
-kind = "dir"
-description = "Thư mục lưu tệp đính kèm khi bấm Tải tệp ở chi tiết đơn (mặc định: thư mục Downloads)."
-
-[[setting]]
-key = "tb_tat_ca"
-label = "Thông báo: Tất cả thông báo"
-kind = "bool"
-default = false
-description = "Bật để nhận thông báo của mọi tin nhắn mới và mọi lượt tag trên kênh (bỏ qua 2 bộ lọc bên dưới)."
-
-[[setting]]
-key = "tb_don_ai"
-label = "Thông báo: Chỉ nhận đơn của AI làm"
-kind = "bool"
-default = false
-description = "Chỉ nhận thông báo từ các đơn có cột Người làm hoặc Người check là tài khoản AI mặc định."
-
-[[setting]]
-key = "tb_chi_tag"
-label = "Thông báo: Chỉ nhận tag của nick"
-kind = "bool"
-default = true
-description = "Chỉ nhận thông báo khi tin nhắn có @tag tài khoản đã đăng nhập (vd Main, AI)."
+description = "Tên trong của cột giữ mã chuỗi Teams, cách nhau bằng dấu , hoặc ; Đọc tối đa 2 chuỗi."
+view = { group = "Kết nối Microsoft", wide = true, hint = "teamsConversationMetadata" }
 
 # Hành động đọc. Mỗi hành động có một khối và một công cụ cùng tham số, cùng kết quả.
 # Khối nhận tham số ở cổng `in` (JSON); `nguon` và `tai_khoan` đặt được qua `config` của khối (cổng `in` đè `config`).
